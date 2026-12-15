@@ -49,36 +49,9 @@ paths:
       operationId: scrape
       summary: Fetch a URL as HTML, markdown, links, images or a screenshot
       description: |
-        Fetch a URL with the standard fetcher or optional stealth. Returns
-        the page's HTML by default. Pass `clean: true` for cleaned HTML,
-        `format: "markdown"` for the cleaned page as Markdown, or
-        `extract_links: true` to receive a deduplicated list of outbound
-        links. PDFs are auto-converted to markdown.
-
-        To get several forms of the page in one call, list them in
-        `formats`: `markdown`, `html` (cleaned), `raw_html`, `links`,
-        `images` and `screenshot`. Each comes back in its own key.
-
-        To interact with the page before it is captured, add browser
-        controls: `wait_for` a condition, run `actions` (click, type,
-        press, wait), and `scroll` to load more content. Browser controls
-        run in a real browser and are billed at the browser rate, the same
-        as `stealth: true`; see the pricing page.
-
-        `screenshot` returns a PNG of the page, taken in a real browser
-        after any browser controls ran. It is billed at the browser rate,
-        the same as `stealth: true`, with no extra charge for the
-        screenshot; see the pricing page.
-
-        To process a page you already have, such as one you loaded behind
-        your own login, send it as `html` or `markdown` (up to 2 MB) in
-        place of `website_url`. Nothing is fetched. Add `website_url` to
-        resolve the page's relative links and images. These requests cost
-        the base price and are never cached; `stealth`, browser controls
-        and `screenshot` need a URL to load, so they aren't accepted with
-        them.
-
-        **Cost:** 1 credit (+4 with `stealth: true`).
+        Fetch a URL or send HTML or Markdown. Use `formats` for multiple outputs.
+        A successful request costs 1 credit, or 5 with stealth, browser controls
+        or a screenshot.
       requestBody:
         required: true
         content:
@@ -95,6 +68,21 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ScrapeSuccess"
+              example:
+                status: completed
+                request_id: req_aB3xY9Kp
+                credits_used: 1
+                credits_remaining: 499
+                data:
+                  request_id: ext_q97tSY2g
+                  html: null
+                  markdown: "# Example Domain\n\nThis domain is for use in documentation examples without needing permission. Avoid use in operations.\n\n[Learn more](https://iana.org/domains/example)"
+                  source:
+                    final_url: https://example.com/
+                    status_code: 200
+                    browser: false
+                    cached: false
+                  warnings: []
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "402": { $ref: "#/components/responses/PaymentRequired" }
@@ -111,29 +99,9 @@ paths:
       operationId: smartscraper
       summary: Structured extraction with JSON-schema validation
       description: |
-        Give a URL and a `user_prompt` (and optionally an `output_schema`),
-        get JSON back. Handles long content, noisy pages, and complex
-        schemas.
-
-        To interact with the page before extraction, add browser controls:
-        `wait_for` a condition, run `actions` (click, type, press, wait),
-        and `scroll` to load more content. Browser controls run in a real
-        browser and are billed at the browser rate, the same as
-        `stealth: true`; see the pricing page.
-
-        Add `screenshot` to get a PNG of the page next to `result`. It is
-        billed at the browser rate, the same as `stealth: true`, with no
-        extra charge for the screenshot; see the pricing page.
-
-        To extract from a page you already have, such as one you loaded
-        behind your own login, send it as `html` or `markdown` (up to
-        2 MB) in place of `website_url`. Nothing is fetched. Add
-        `website_url` to resolve the page's relative links. These requests
-        cost the base price and are never cached; `stealth`, browser
-        controls and `screenshot` need a URL to load, so they aren't
-        accepted with them.
-
-        **Cost:** 5 credits (+5 with `stealth: true`).
+        Extract JSON from a URL, HTML or Markdown with `user_prompt`. Add
+        `output_schema` to define the fields. A successful request costs 5
+        credits, or 10 with stealth, browser controls or a screenshot.
       requestBody:
         required: true
         content:
@@ -142,7 +110,7 @@ paths:
               $ref: "#/components/schemas/SmartScraperRequest"
             example:
               website_url: https://example.com
-              user_prompt: Extract the page title.
+              user_prompt: Return the page title in a field named title.
       responses:
         "200":
           description: Successfully extracted.
@@ -150,6 +118,21 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SmartScraperSuccess"
+              example:
+                status: completed
+                request_id: req_aB3xY9Kp
+                credits_used: 5
+                credits_remaining: 495
+                data:
+                  request_id: ext_q97tSY2g
+                  result:
+                    title: Example Domain
+                  source:
+                    final_url: https://example.com/
+                    status_code: 200
+                    browser: false
+                    cached: false
+                  warnings: []
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "402": { $ref: "#/components/responses/PaymentRequired" }
@@ -254,25 +237,10 @@ paths:
       operationId: dispatchSmartBrowseRun
       summary: Dispatch a SmartBrowse run
       description: |
-        Returns immediately with a `run_id`. Poll `GET /v1/smartbrowse/runs/{id}`
-        for progress and final result.
-
-        The body is optional. Send `inputs` to choose what a recipe types into
-        a search box or picks from a dropdown on this run: each key is the
-        name of a type or select step's `param` in the recipe's
-        `action_chain.setup` or `action_chain.eachPage`, each value the text to use. Inputs you leave out use
-        the value saved with the recipe.
-
-        Each POST can start a separate paid replay. If the response is lost,
-        check the recipe's run history before dispatching again. For the rate
-        per retained listing page and distinct profile returning data, see
-        `GET /v1/smartbrowse/usage`. Failed and cancelled runs cost 0.
-        Schedule webhooks and change monitors are configured in the dashboard.
-        API replays use polling.
-        Recipes with enrichment need at least one slot for a profile in addition
-        to the first page and required first-page steps. If the plan or available
-        balance cannot cover that minimum, dispatch returns 402. Pagination,
-        actions, profile attempts and retries share the saved maxPages ceiling.
+        Replay a saved recipe with optional `inputs`. Poll `data.poll_url` for
+        results. Each POST can start a paid run. Check run history before retrying
+        a lost response. Completed runs cost 4 credits per retained listing page
+        or distinct profile with data. Failed and cancelled runs cost zero.
       parameters:
         - name: id
           in: path
@@ -285,13 +253,28 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/SmartBrowseRunRequest"
+            example: {}
       responses:
         "202":
-          description: Run admitted. Poll the returned run ID for progress.
+          description: |
+            Poll the returned run ID for progress. Pagination, actions, profile
+            attempts and retries share the saved maxPages limit. Enrichment
+            requires room for at least one profile beyond the first page and
+            its required steps. Insufficient capacity or balance returns 402.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/SmartBrowseRunQueued"
+              example:
+                status: queued
+                request_id: req_aB3xY9Kp
+                data:
+                  run_id: k7Xb9dRmQ2p
+                  recipe_id: m3Yc2tFvN8q
+                  run_status: queued
+                  trigger: api
+                  poll_url: /v1/smartbrowse/runs/k7Xb9dRmQ2p
+                  created_at: "2026-04-20T12:00:00Z"
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "402": { $ref: "#/components/responses/PaymentRequired" }
@@ -356,18 +339,10 @@ paths:
       operationId: createBrowseSession
       summary: Start a cloud-browser session
       description: |
-        Starts a cloud-browser session and **waits until it is ready**, then
-        returns `201` with a `wss_url` for Playwright or Puppeteer to connect to
-        over CDP.
-
-        Bind a `profile` to start the browser from a saved sign-in. A new request
-        with `record: true` returns HTTP 409 (`recording_unavailable`) when
-        recording is unavailable.
-
-        **Cost:** 0.4 credits per minute plus 2,600 credits per GB beyond
-        the included bandwidth. Activation prepays the one-minute minimum,
-        even if you never connect. That payment counts toward session time.
-        Polling and closing have no separate charge.
+        HTTP 201 returns a single-use `wss_url`. An idempotent replay can
+        return HTTP 200 without a URL. Ready sessions cost 0.4 credits per minute
+        (one minute minimum, even without a connection) plus 2,600 credits per
+        GB beyond the included bandwidth.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -382,6 +357,8 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/BrowseSessionRequest"
+            example:
+              max_duration_min: 5
       responses:
         "200":
           description: Idempotent replay while provisioning or after the session has stopped. No connect URL.
@@ -402,12 +379,33 @@ paths:
                           device: {$ref: "#/components/schemas/BrowseDevice"}
                       credits_used: {type: integer}
                       credits_remaining: {type: integer}
+              example:
+                status: completed
+                request_id: req_jW3xY9Kp
+                credits_used: 0
+                credits_remaining: 0
+                data:
+                  session_id: bs_9fK2Qw7rX1mPzL0aVb3Ncg
+                  status: provisioning
         "201":
           description: Browser provisioned and waiting for your connection.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/BrowseSessionCreated"
+              example:
+                status: completed
+                request_id: req_aB3xY9Kp
+                credits_used: 0
+                credits_remaining: 500
+                data:
+                  session_id: bs_9fK2Qw7rX1mPzL0aVb3Ncg
+                  status: ready
+                  wss_url: "wss://cdp.webscrape.ai/s/bs_9fK2Qw7rX1mPzL0aVb3Ncg?token=example"
+                  expires_at: "2026-04-20T12:01:00Z"
+                  max_duration_min: 5
+                  rate: 0.4
+                  keep_alive_seconds: 0
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "402": { $ref: "#/components/responses/PaymentRequired" }
@@ -485,12 +483,10 @@ paths:
       operationId: closeBrowseSession
       summary: Close a session and settle the final charge
       description: |
-        Idempotent — closing an already-closed session succeeds and does
-        nothing. `browser.close()` in Playwright or Puppeteer closes the
-        session too; `DELETE` is the belt-and-braces way to guarantee the meter
-        stops if your process exits unexpectedly. For a session created with
-        `keep_alive_seconds`, `DELETE` is how you end it at once: disconnecting
-        alone leaves it running for the keep-alive.
+        Request a close, including during keep-alive. It is safe to repeat.
+        HTTP 200 with `close_pending` or `closing` means the close is in
+        progress. Read the session until its status is `completed`, `failed`
+        or `expired` before checking the final cost or saved profile.
       parameters:
         - name: id
           in: path
@@ -511,11 +507,19 @@ paths:
             close is confirmed, never what a session costs.
       responses:
         "200":
-          description: Close accepted.
+          description: Close requested or session already finished.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/BrowseSessionClosedSuccess"
+              example:
+                status: completed
+                request_id: req_m29wPxK3
+                credits_used: 0
+                credits_remaining: 499
+                data:
+                  session_id: bs_9fK2Qw7rX1mPzL0aVb3Ncg
+                  status: closing
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
@@ -617,6 +621,7 @@ paths:
               schema: { $ref: "#/components/schemas/EnvelopeError" }
               example:
                 status: error
+                request_id: req_m29wPxK3
                 error:
                   code: browse_session_ended
                   message: this session has ended — start a new one
@@ -1608,7 +1613,7 @@ components:
       not: {required: [html, markdown]}
       examples:
         - website_url: https://example.com
-          user_prompt: Extract the page title.
+          user_prompt: Return the page title in a field named title.
       description: Send `website_url`, or your own copy of the page as `html` or `markdown`, plus `user_prompt`.
       required: [user_prompt]
       properties:
@@ -2645,7 +2650,10 @@ components:
               required: [session_id, status]
               properties:
                 session_id: { type: string, example: "bs_9fK2Qw7rX1mPzL0aVb3Ncg" }
-                status: { type: string, example: closing }
+                status:
+                  type: string
+                  enum: [close_pending, closing, completed, failed, expired]
+                  example: closing
             credits_used: { type: integer, example: 0 }
             credits_remaining: { type: integer }
 
