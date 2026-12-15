@@ -1,4 +1,4 @@
-// Command scrape fetches a URL as cleaned markdown.
+// Command scrape fetches a URL as cleaned HTML.
 //
 // Run with: WEBSCRAPE_API_KEY=wsg_live_... go run ./examples/scrape
 package main

@@ -13,6 +13,28 @@ import com.fasterxml.jackson.databind.JsonNode;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public final class SmartscraperData {
 
+    @JsonProperty("source")
+    private com.fasterxml.jackson.databind.JsonNode source;
+
+    public com.fasterxml.jackson.databind.JsonNode getSource() {
+        return source;
+    }
+
+    @JsonProperty("warnings")
+    private java.util.List<com.fasterxml.jackson.databind.JsonNode> warnings;
+
+    public java.util.List<com.fasterxml.jackson.databind.JsonNode> getWarnings() {
+        return warnings;
+    }
+
+    @JsonProperty("screenshot")
+    private com.fasterxml.jackson.databind.JsonNode screenshot;
+
+    public com.fasterxml.jackson.databind.JsonNode getScreenshot() {
+        return screenshot;
+    }
+
+
     @JsonProperty("request_id")
     private String requestId;
 

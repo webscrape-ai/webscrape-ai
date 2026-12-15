@@ -60,10 +60,28 @@ class PageMetadata:
     title: Optional[str]
     description: Optional[str]
     language: Optional[str]
+    canonical: Optional[str] = None
+    author: Optional[str] = None
+    keywords: Optional[list[str]] = None
+    site_name: Optional[str] = None
+    image: Optional[str] = None
+    type: Optional[str] = None
+    published_time: Optional[str] = None
+    modified_time: Optional[str] = None
+    favicon: Optional[str] = None
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> "PageMetadata":
         return cls(
+            canonical=d.get("canonical"),
+            author=d.get("author"),
+            keywords=d.get("keywords"),
+            site_name=d.get("site_name"),
+            image=d.get("image"),
+            type=d.get("type"),
+            published_time=d.get("published_time"),
+            modified_time=d.get("modified_time"),
+            favicon=d.get("favicon"),
             title=d.get("title"),
             description=d.get("description"),
             language=d.get("language"),
@@ -111,6 +129,12 @@ class ScrapeData:
     metadata: Optional[PageMetadata]
     structured_data: Optional[StructuredData]
     latency_ms: Optional[int]
+    source: Optional[dict[str, Any]] = None
+    warnings: Optional[list[dict[str, Any]]] = None
+    screenshot: Optional[dict[str, Any]] = None
+    markdown: Optional[str] = None
+    raw_html: Optional[str] = None
+    images: Optional[list[dict[str, Any]]] = None
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> "ScrapeData":
@@ -123,6 +147,12 @@ class ScrapeData:
         meta = _as_dict(d.get("metadata"))
         sd = _as_dict(d.get("structured_data"))
         return cls(
+            source=d.get("source"),
+            warnings=d.get("warnings"),
+            screenshot=d.get("screenshot"),
+            markdown=d.get("markdown"),
+            raw_html=d.get("raw_html"),
+            images=d.get("images"),
             request_id=d.get("request_id"),
             html=d.get("html"),
             content_type=d.get("content_type"),
@@ -159,10 +189,16 @@ class SmartScraperData:
     request_id: Optional[str]
     result: Any  # schema-shaped object, array, string (plain_text), or None
     latency_ms: Optional[int]
+    source: Optional[dict[str, Any]] = None
+    warnings: Optional[list[dict[str, Any]]] = None
+    screenshot: Optional[dict[str, Any]] = None
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> "SmartScraperData":
         return cls(
+            source=d.get("source"),
+            warnings=d.get("warnings"),
+            screenshot=d.get("screenshot"),
             request_id=d.get("request_id"),
             result=d.get("result"),
             latency_ms=d.get("latency_ms"),
@@ -196,10 +232,12 @@ class SmartBrowseDispatchData:
     run_status: Optional[RunStatus]
     poll_url: Optional[str]
     created_at: Optional[str]
+    trigger: Optional[str] = None
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> "SmartBrowseDispatchData":
         return cls(
+            trigger=d.get("trigger"),
             run_id=d.get("run_id"),
             recipe_id=d.get("recipe_id"),
             run_status=_parse_run_status(d.get("run_status")),
@@ -229,11 +267,12 @@ class SmartBrowseRunDispatch:
 @dataclass(frozen=True)
 class RunPage:
     items: Optional[list]  # free-form objects
+    url: Optional[str] = None
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> "RunPage":
         items = d.get("items")
-        return cls(items=items if isinstance(items, list) else None)
+        return cls(items=items if isinstance(items, list) else None, url=d.get("url"))
 
 
 @dataclass(frozen=True)
@@ -242,6 +281,7 @@ class RunResult:
     mode: Optional[str]
     drift: Optional[float]
     warnings: Optional[list[str]]
+    enrichment: Optional[dict[str, Any]] = None
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> "RunResult":
@@ -253,6 +293,7 @@ class RunResult:
         )
         warnings = d.get("warnings")
         return cls(
+            enrichment=d.get("enrichment"),
             pages=pages,
             mode=d.get("mode"),
             drift=d.get("drift"),
@@ -273,11 +314,31 @@ class SmartBrowseRunData:
     error: Optional[str]
     result: Optional[RunResult]
     created_at: Optional[str]
+    coverage: Optional[str] = None
+    review_needed: Optional[bool] = None
+    stop_reason: Optional[str] = None
+    stopped_at_page: Optional[int] = None
+    effective_cap: Optional[int] = None
+    clamped_by_credits: Optional[bool] = None
+    trigger: Optional[str] = None
+    api_key_id: Optional[int] = None
+    schedule_id: Optional[str] = None
+    inputs: Optional[dict[str, str]] = None
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> "SmartBrowseRunData":
         res = _as_dict(d.get("result"))
         return cls(
+            coverage=d.get("coverage"),
+            review_needed=d.get("review_needed"),
+            stop_reason=d.get("stop_reason"),
+            stopped_at_page=d.get("stopped_at_page"),
+            effective_cap=d.get("effective_cap"),
+            clamped_by_credits=d.get("clamped_by_credits"),
+            trigger=d.get("trigger"),
+            api_key_id=d.get("api_key_id"),
+            schedule_id=d.get("schedule_id"),
+            inputs=d.get("inputs"),
             id=d.get("id"),
             recipe_id=d.get("recipe_id"),
             run_status=_parse_run_status(d.get("run_status")),
@@ -344,11 +405,13 @@ class SmartBrowseUsageData:
     schedules_count: Optional[int]
     schedules_allowed: Optional[bool]
     last_run: Optional[LastRun]
+    available_pages: Optional[int] = None
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> "SmartBrowseUsageData":
         lr = _as_dict(d.get("last_run"))
         return cls(
+            available_pages=d.get("available_pages"),
             runs_used_30d=d.get("runs_used_30d"),
             runs_per_month_cap=d.get("runs_per_month_cap"),
             pages_per_run_cap=d.get("pages_per_run_cap"),

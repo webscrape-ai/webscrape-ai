@@ -39,6 +39,15 @@ pub struct LinkInfo {
 /// Page metadata from [`ScrapeData::metadata`] (HTML only; null for PDFs).
 #[derive(Debug, Clone, Deserialize)]
 pub struct PageMetadata {
+    pub canonical: Option<String>,
+    pub author: Option<String>,
+    pub keywords: Option<Vec<String>>,
+    pub site_name: Option<String>,
+    pub image: Option<String>,
+    pub r#type: Option<String>,
+    pub published_time: Option<String>,
+    pub modified_time: Option<String>,
+    pub favicon: Option<String>,
     /// Document title.
     pub title: Option<String>,
     /// Meta description.
@@ -50,15 +59,21 @@ pub struct PageMetadata {
 /// `data` for a successful [`Client::scrape`](crate::Client::scrape) call.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ScrapeData {
+    pub source: Option<Value>,
+    pub warnings: Option<Vec<Value>>,
+    pub screenshot: Option<Value>,
+    pub markdown: Option<String>,
+    pub raw_html: Option<String>,
+    pub images: Option<Vec<Value>>,
     /// Extraction id (distinct from the top-level `request_id`).
     pub request_id: Option<String>,
-    /// Raw HTML, or markdown when `clean: true` / for PDFs.
+    /// Raw HTML, cleaned HTML with `clean: true`, or converted PDF text.
     pub html: Option<String>,
     /// `"html"` or `"pdf"`.
     pub content_type: Option<String>,
     /// True when the cleaner pass actually ran.
     pub cleaned: Option<bool>,
-    /// Present only with `extract_links: true`.
+    /// Present when links are requested.
     pub links: Option<Vec<LinkInfo>>,
     /// `{title, description, language}`; null for PDFs.
     pub metadata: Option<PageMetadata>,
@@ -73,6 +88,9 @@ pub struct ScrapeData {
 /// call.
 #[derive(Debug, Clone, Deserialize)]
 pub struct SmartScraperData {
+    pub source: Option<Value>,
+    pub warnings: Option<Vec<Value>>,
+    pub screenshot: Option<Value>,
     /// Extraction id (distinct from the top-level `request_id`).
     pub request_id: Option<String>,
     /// The extracted output — object, array, or string (when `plain_text`).
@@ -128,11 +146,12 @@ impl RunStatus {
 /// `data` returned when dispatching a SmartBrowse run (HTTP 202 `queued`).
 #[derive(Debug, Clone, Deserialize)]
 pub struct SmartBrowseDispatch {
+    pub trigger: Option<String>,
     /// Opaque run id to poll.
     pub run_id: String,
     /// The recipe that was run.
     pub recipe_id: String,
-    /// Run lifecycle state (always `running` on dispatch).
+    /// Run lifecycle state (queued or running on dispatch).
     pub run_status: RunStatus,
     /// Relative poll URL, e.g. `/v1/smartbrowse/runs/{id}`.
     pub poll_url: Option<String>,
@@ -143,6 +162,16 @@ pub struct SmartBrowseDispatch {
 /// `data` returned when polling a SmartBrowse run.
 #[derive(Debug, Clone, Deserialize)]
 pub struct SmartBrowseRun {
+    pub coverage: Option<String>,
+    pub review_needed: Option<bool>,
+    pub stop_reason: Option<String>,
+    pub stopped_at_page: Option<i64>,
+    pub effective_cap: Option<i64>,
+    pub clamped_by_credits: Option<bool>,
+    pub trigger: Option<String>,
+    pub api_key_id: Option<i64>,
+    pub schedule_id: Option<String>,
+    pub inputs: Option<std::collections::HashMap<String, String>>,
     /// Opaque run id.
     pub id: String,
     /// The recipe that was run.
@@ -176,7 +205,7 @@ pub struct SmartBrowseLastRun {
     pub status: RunStatus,
     /// Pages extracted by the run.
     pub pages_extracted: Option<i64>,
-    /// Page ceiling actually applied — `min(plan cap, balance / cost_per_page)`.
+    /// Page ceiling after plan, recipe, sample and credit limits.
     pub effective_cap: Option<i64>,
     /// True when credits, not the plan, bound the page ceiling.
     pub clamped_by_credits: Option<bool>,
@@ -190,13 +219,14 @@ pub struct SmartBrowseLastRun {
 /// rolling-30-day usage.
 #[derive(Debug, Clone, Deserialize)]
 pub struct SmartBrowseUsage {
+    pub available_pages: Option<i64>,
     /// Runs initiated in the last 30 days.
     pub runs_used_30d: Option<i64>,
     /// Plan ceiling on runs per rolling 30-day window.
     pub runs_per_month_cap: Option<i64>,
     /// Plan ceiling on pages per run.
     pub pages_per_run_cap: Option<i64>,
-    /// Credit cost per extracted page (currently 2).
+    /// Credit cost per extracted page.
     pub cost_per_page: Option<i64>,
     /// Number of enabled recurring schedules.
     pub schedules_count: Option<i64>,
@@ -209,8 +239,7 @@ pub struct SmartBrowseUsage {
 /// Options for [`SmartBrowse::wait_for_run`](crate::SmartBrowse::wait_for_run)
 /// and [`SmartBrowse::run_and_wait`](crate::SmartBrowse::run_and_wait).
 ///
-/// The poll interval grows ×1.5 per poll, capped at 10s. The default timeout of
-/// 900s matches the service's 15-minute hard run cap.
+/// The poll interval grows ×1.5 per poll, capped at 10s. The default timeout is 900s.
 #[derive(Debug, Clone, Copy)]
 pub struct WaitOptions {
     /// Initial delay between polls (default 2s).

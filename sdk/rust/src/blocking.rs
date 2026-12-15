@@ -52,8 +52,9 @@ impl Client {
         ClientBuilder::default()
     }
 
-    /// Fetch a URL as HTML, cleaned markdown, or links.
+    /// Fetch a page as HTML, Markdown, links, images or a screenshot.
     pub fn scrape(&self, request: ScrapeRequest) -> Result<Response<ScrapeData>> {
+        request.validate()?;
         let body = to_value(&request)?;
         self.0
             .execute(Method::POST, "/scrape".to_string(), Some(body))
@@ -61,6 +62,7 @@ impl Client {
 
     /// LLM structured extraction returning JSON.
     pub fn smartscraper(&self, request: SmartScraperRequest) -> Result<Response<SmartScraperData>> {
+        request.validate()?;
         let body = to_value(&request)?;
         self.0
             .execute(Method::POST, "/smartscraper".to_string(), Some(body))
@@ -82,24 +84,49 @@ impl std::fmt::Debug for Client {
     }
 }
 
+include!("blocking_api.rs");
+
 impl Inner {
+    fn request(&self, method: Method, path: &str) -> reqwest::blocking::RequestBuilder {
+        self.http
+            .request(method, format!("{}{}", self.base_url, path))
+            .header("X-API-Key", &self.api_key)
+            .header(reqwest::header::USER_AGENT, &self.user_agent)
+            .timeout(self.timeout)
+    }
+
+    fn read_bytes(&self, request: reqwest::blocking::RequestBuilder) -> Result<Vec<u8>> {
+        let response = request.send().map_err(Error::Transport)?;
+        let status = response.status();
+        let id = transport::header_str(response.headers(), "x-request-id");
+        let delay = transport::parse_retry_after(
+            transport::header_str(response.headers(), "retry-after").as_deref(),
+        );
+        let bytes = response.bytes().map_err(Error::Transport)?;
+        if !status.is_success() {
+            transport::process_response::<Value>(status.as_u16(), id, delay, &bytes)?;
+        }
+        Ok(bytes.to_vec())
+    }
+
     fn execute<T: DeserializeOwned>(
         &self,
         method: Method,
         path: String,
         body: Option<Value>,
     ) -> Result<Response<T>> {
-        let url = format!("{}{}", self.base_url, path);
+        // A dispatch may already have started a billable run.
+        let max_retries = if method == Method::POST && path.ends_with("/run") {
+            0
+        } else {
+            self.max_retries
+        };
         let mut attempt = 0u32;
 
         loop {
             let mut rb = self
-                .http
-                .request(method.clone(), &url)
-                .header("X-API-Key", &self.api_key)
-                .header(reqwest::header::USER_AGENT, &self.user_agent)
-                .header(reqwest::header::ACCEPT, "application/json")
-                .timeout(self.timeout);
+                .request(method.clone(), &path)
+                .header(reqwest::header::ACCEPT, "application/json");
             if let Some(ref b) = body {
                 rb = rb.json(b);
             }
@@ -113,7 +140,7 @@ impl Inner {
                     );
                     let bytes = resp.bytes().map_err(Error::Transport)?;
 
-                    if transport::is_retryable_status(status) && attempt < self.max_retries {
+                    if transport::is_retryable_status(status) && attempt < max_retries {
                         attempt += 1;
                         std::thread::sleep(transport::backoff_delay(attempt, retry_after));
                         continue;
@@ -129,7 +156,7 @@ impl Inner {
                     if e.is_timeout() {
                         return Err(Error::Timeout(self.timeout));
                     }
-                    if transport::is_retryable_send_error(&e) && attempt < self.max_retries {
+                    if transport::is_retryable_send_error(&e) && attempt < max_retries {
                         attempt += 1;
                         std::thread::sleep(transport::backoff_delay(attempt, None));
                         continue;
@@ -149,12 +176,23 @@ pub struct SmartBrowse<'a> {
 impl SmartBrowse<'_> {
     /// Dispatch a recipe replay run.
     pub fn run(&self, recipe_id: &str) -> Result<Response<SmartBrowseDispatch>> {
+        self.run_with_inputs(recipe_id, &std::collections::HashMap::new())
+    }
+
+    pub fn run_with_inputs(
+        &self,
+        recipe_id: &str,
+        inputs: &std::collections::HashMap<String, String>,
+    ) -> Result<Response<SmartBrowseDispatch>> {
+        transport::validate_id(recipe_id)?;
         let path = format!("/smartbrowse/recipes/{recipe_id}/run");
-        self.client.0.execute(Method::POST, path, None)
+        let body = (!inputs.is_empty()).then(|| serde_json::json!({"inputs": inputs}));
+        self.client.0.execute(Method::POST, path, body)
     }
 
     /// Poll a run's current state.
     pub fn get_run(&self, run_id: &str) -> Result<Response<SmartBrowseRun>> {
+        transport::validate_id(run_id)?;
         let path = format!("/smartbrowse/runs/{run_id}");
         self.client.0.execute(Method::GET, path, None)
     }

@@ -6,7 +6,7 @@ info:
     The public webscrape.ai API. Fetch pages and get back structured JSON,
     HTML, markdown, or replayed browser output.
 
-    Every response is wrapped in one of three envelope shapes —
+    Except for file and recording downloads, responses use three envelopes —
     `completed`, `queued`, or `error`. Always check the top-level
     `status` first, then read `data` (success or queued) or `error`
     (failure).
@@ -22,11 +22,21 @@ servers:
 security:
   - ApiKeyAuth: []
 
+x-credits:
+  scrape: { base: 1, browser: 5 }
+  smartscraper: { base: 5, browser: 10 }
+  smartbrowse: { per_page: 4 }
+  browse: { per_minute: 0.4, per_gb: 2600 }
+
 tags:
   - name: Scrape
     description: Raw fetching and structured extraction.
   - name: SmartBrowse
     description: Real-Chrome recipe replay with pagination and interactions.
+  - name: Browse
+    description: |
+      Cloud browsers you drive yourself over CDP, plus the persistent profiles
+      that let a session start already signed in.
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -37,20 +47,47 @@ paths:
     post:
       tags: [Scrape]
       operationId: scrape
-      summary: Fetch a URL as HTML, markdown, or links
+      summary: Fetch a URL as HTML, markdown, links, images or a screenshot
       description: |
         Fetch a URL with the standard fetcher or optional stealth. Returns
-        HTML by default. Pass `clean: true` for cleaned markdown, or
+        the page's HTML by default. Pass `clean: true` for cleaned HTML,
+        `format: "markdown"` for the cleaned page as Markdown, or
         `extract_links: true` to receive a deduplicated list of outbound
         links. PDFs are auto-converted to markdown.
 
-        **Cost:** 1 credit (+2 with `stealth: true`).
+        To get several forms of the page in one call, list them in
+        `formats`: `markdown`, `html` (cleaned), `raw_html`, `links`,
+        `images` and `screenshot`. Each comes back in its own key.
+
+        To interact with the page before it is captured, add browser
+        controls: `wait_for` a condition, run `actions` (click, type,
+        press, wait), and `scroll` to load more content. Browser controls
+        run in a real browser and are billed at the browser rate, the same
+        as `stealth: true`; see the pricing page.
+
+        `screenshot` returns a PNG of the page, taken in a real browser
+        after any browser controls ran. It is billed at the browser rate,
+        the same as `stealth: true`, with no extra charge for the
+        screenshot; see the pricing page.
+
+        To process a page you already have, such as one you loaded behind
+        your own login, send it as `html` or `markdown` (up to 2 MB) in
+        place of `website_url`. Nothing is fetched. Add `website_url` to
+        resolve the page's relative links and images. These requests cost
+        the base price and are never cached; `stealth`, browser controls
+        and `screenshot` need a URL to load, so they aren't accepted with
+        them.
+
+        **Cost:** 1 credit (+4 with `stealth: true`).
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: "#/components/schemas/ScrapeRequest"
+            example:
+              website_url: https://example.com
+              format: markdown
       responses:
         "200":
           description: Successfully fetched.
@@ -78,6 +115,24 @@ paths:
         get JSON back. Handles long content, noisy pages, and complex
         schemas.
 
+        To interact with the page before extraction, add browser controls:
+        `wait_for` a condition, run `actions` (click, type, press, wait),
+        and `scroll` to load more content. Browser controls run in a real
+        browser and are billed at the browser rate, the same as
+        `stealth: true`; see the pricing page.
+
+        Add `screenshot` to get a PNG of the page next to `result`. It is
+        billed at the browser rate, the same as `stealth: true`, with no
+        extra charge for the screenshot; see the pricing page.
+
+        To extract from a page you already have, such as one you loaded
+        behind your own login, send it as `html` or `markdown` (up to
+        2 MB) in place of `website_url`. Nothing is fetched. Add
+        `website_url` to resolve the page's relative links. These requests
+        cost the base price and are never cached; `stealth`, browser
+        controls and `screenshot` need a URL to load, so they aren't
+        accepted with them.
+
         **Cost:** 5 credits (+5 with `stealth: true`).
       requestBody:
         required: true
@@ -85,6 +140,9 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/SmartScraperRequest"
+            example:
+              website_url: https://example.com
+              user_prompt: Extract the page title.
       responses:
         "200":
           description: Successfully extracted.
@@ -102,6 +160,94 @@ paths:
         "500": { $ref: "#/components/responses/InternalError" }
         "502": { $ref: "#/components/responses/ExtractionUnavailable" }
 
+  /smartbrowse/recipes:
+    get:
+      tags: [SmartBrowse]
+      operationId: listSmartBrowseRecipes
+      summary: List your SmartBrowse recipes
+      description: |
+        Recipes you saved in the dashboard studio, newest first. Use a
+        recipe's `id` to run it.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Page size, 1–200.
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200":
+          description: Recipes returned.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SmartBrowseRecipeListSuccess"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /smartbrowse/recipes/{id}:
+    get:
+      tags: [SmartBrowse]
+      operationId: getSmartBrowseRecipe
+      summary: Get a SmartBrowse recipe
+      description: The recipe, including its saved fields.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Opaque recipe ID (~11 base62 chars).
+          schema: { type: string, example: "m3Yc2tFvN8q" }
+      responses:
+        "200":
+          description: Recipe returned.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SmartBrowseRecipeSuccess"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /smartbrowse/recipes/{id}/runs:
+    get:
+      tags: [SmartBrowse]
+      operationId: listSmartBrowseRuns
+      summary: List a recipe's runs
+      description: |
+        The recipe's runs, newest first, from every trigger (dashboard, API
+        and schedule). Each item has the same fields as
+        `GET /v1/smartbrowse/runs/{id}` except `result`; fetch a run by ID for
+        its extracted items.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Opaque recipe ID (~11 base62 chars).
+          schema: { type: string, example: "m3Yc2tFvN8q" }
+        - name: limit
+          in: query
+          required: false
+          description: Page size, 1–200.
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200":
+          description: Runs returned.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SmartBrowseRunListSuccess"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
   /smartbrowse/recipes/{id}/run:
     post:
       tags: [SmartBrowse]
@@ -111,17 +257,37 @@ paths:
         Returns immediately with a `run_id`. Poll `GET /v1/smartbrowse/runs/{id}`
         for progress and final result.
 
-        **Cost:** 2 credits per page extracted (initial load + each pagination
-        hop). Charged on completion only. Failed and cancelled runs cost 0.
+        The body is optional. Send `inputs` to choose what a recipe types into
+        a search box or picks from a dropdown on this run: each key is the
+        name of a type or select step's `param` in the recipe's
+        `action_chain.setup` or `action_chain.eachPage`, each value the text to use. Inputs you leave out use
+        the value saved with the recipe.
+
+        Each POST can start a separate paid replay. If the response is lost,
+        check the recipe's run history before dispatching again. For the rate
+        per retained listing page and distinct profile returning data, see
+        `GET /v1/smartbrowse/usage`. Failed and cancelled runs cost 0.
+        Schedule webhooks and change monitors are configured in the dashboard.
+        API replays use polling.
+        Recipes with enrichment need at least one slot for a profile in addition
+        to the first page and required first-page steps. If the plan or available
+        balance cannot cover that minimum, dispatch returns 402. Pagination,
+        actions, profile attempts and retries share the saved maxPages ceiling.
       parameters:
         - name: id
           in: path
           required: true
           description: Opaque recipe ID (~11 base62 chars).
           schema: { type: string, example: "m3Yc2tFvN8q" }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SmartBrowseRunRequest"
       responses:
         "202":
-          description: Run dispatched.
+          description: Run admitted. Poll the returned run ID for progress.
           content:
             application/json:
               schema:
@@ -140,6 +306,12 @@ paths:
       tags: [SmartBrowse]
       operationId: getSmartBrowseRun
       summary: Poll a SmartBrowse run
+      description: |
+        A successful read has status `completed` and costs zero even while
+        `data.run_status` is queued or running. Inspect `data.credits_used`
+        for the charge. Completed runs can be partial. Check coverage,
+        review_needed and stop_reason before consuming result.pages[].items[].
+        A timeout in your client leaves the run active.
       parameters:
         - name: id
           in: path
@@ -178,9 +350,554 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/InternalError" }
 
+  /browse/sessions:
+    post:
+      tags: [Browse]
+      operationId: createBrowseSession
+      summary: Start a cloud-browser session
+      description: |
+        Starts a cloud-browser session and **waits until it is ready**, then
+        returns `201` with a `wss_url` for Playwright or Puppeteer to connect to
+        over CDP.
+
+        Bind a `profile` to start the browser from a saved sign-in. A new request
+        with `record: true` returns HTTP 409 (`recording_unavailable`) when
+        recording is unavailable.
+
+        **Cost:** 0.4 credits per minute plus 2,600 credits per GB beyond
+        the included bandwidth. Activation prepays the one-minute minimum,
+        even if you never connect. That payment counts toward session time.
+        Polling and closing have no separate charge.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: |
+            Retrying with the same key and the same body returns the same
+            session. The same key with a different body returns `409`.
+          schema: { type: string, example: "2f9a1c7e-0b8d-4a1e-9c3f-6d2b7e5a4c10" }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BrowseSessionRequest"
+      responses:
+        "200":
+          description: Idempotent replay while provisioning or after the session has stopped. No connect URL.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/EnvelopeBase"
+                  - type: object
+                    required: [data, credits_used, credits_remaining]
+                    properties:
+                      data:
+                        type: object
+                        required: [session_id, status]
+                        properties:
+                          session_id: {type: string}
+                          status: {type: string, example: provisioning}
+                          device: {$ref: "#/components/schemas/BrowseDevice"}
+                      credits_used: {type: integer}
+                      credits_remaining: {type: integer}
+        "201":
+          description: Browser provisioned and waiting for your connection.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowseSessionCreated"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "402": { $ref: "#/components/responses/PaymentRequired" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: |
+            The request conflicts with the current state. Nothing is started
+            or charged.
+
+            - `recording_unavailable`: recording is unavailable for a new session.
+            - `downloads_unavailable`: download capture is unavailable for a new session.
+            - `conflict`: the `Idempotency-Key` was already used with a
+              different body.
+            - `conflict`, with `device` and a `profile`: the profile keeps the
+              device it was first used with (use that device, or omit
+              `device`); or the profile's device is being set by its current
+              `read_write` session (retry when that session ends, or omit
+              `device`); or the profile does not have a device yet (start a
+              `read_write` session with `device` to set it, or omit `device`).
+            - `profile_in_use`: another `read_write` session is using the
+              profile.
+            - `session_closed`: the session was closed while it was starting.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnvelopeError" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "502":
+          description: |
+            The browser could not be started, for example with the requested
+            `device`. Retry shortly.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnvelopeError" }
+        "503": { $ref: "#/components/responses/BrowseBusy" }
+
+    get:
+      tags: [Browse]
+      operationId: listBrowseSessions
+      summary: List your live and recent sessions
+      responses:
+        "200":
+          description: Sessions returned, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowseSessionListSuccess"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /browse/sessions/{id}:
+    get:
+      tags: [Browse]
+      operationId: getBrowseSession
+      summary: Poll one session's status and live usage
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, example: "bs_9fK2Qw7rX1mPzL0aVb3Ncg" }
+      responses:
+        "200":
+          description: Session state returned.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowseSessionDetailSuccess"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+    delete:
+      tags: [Browse]
+      operationId: closeBrowseSession
+      summary: Close a session and settle the final charge
+      description: |
+        Idempotent — closing an already-closed session succeeds and does
+        nothing. `browser.close()` in Playwright or Puppeteer closes the
+        session too; `DELETE` is the belt-and-braces way to guarantee the meter
+        stops if your process exits unexpectedly. For a session created with
+        `keep_alive_seconds`, `DELETE` is how you end it at once: disconnecting
+        alone leaves it running for the keep-alive.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, example: "bs_9fK2Qw7rX1mPzL0aVb3Ncg" }
+        - name: Prefer
+          in: header
+          required: false
+          schema: { type: string, example: "respond-async" }
+          description: |
+            Optional. A close is confirmed as soon as the session has stopped
+            accepting traffic and its final usage is recorded; cleanup can finish
+            a moment later. A new session requested right after the confirmation
+            waits briefly for that cleanup before it is admitted or declined.
+            Capacity is not reserved for it. Sending a single bare `respond-async` token
+            (case-insensitive) requests this fast confirmation explicitly; clients
+            that already send it need no change. The header affects only when the
+            close is confirmed, never what a session costs.
+      responses:
+        "200":
+          description: Close accepted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowseSessionClosedSuccess"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /browse/sessions/{id}/downloads:
+    get:
+      tags: [Browse]
+      operationId: listBrowseDownloads
+      summary: List files downloaded by your session
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: Download entries in creation order. Retrieve ready entries by ID. An account_limit entry indicates the retained-byte allowance is full. File entries have UUIDs. The overflow marker has ID overflow and state limit_reached. The capture_gap marker has ID and state capture_gap and indicates that some files may be missing. Both markers omit filename, have size zero, and have no retrievable bytes.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, size, state, created_at]
+                      properties:
+                        id: {type: string}
+                        filename: {type: string}
+                        size: {type: integer, description: Retained bytes}
+                        state: {type: string, enum: [in_progress, ready, too_large, limit_reached, account_limit, unavailable, capture_gap]}
+                        created_at: {type: string, format: date-time}
+        "429":
+          description: Download read allowance reached. Retry after the indicated delay.
+          headers:
+            Retry-After: {schema: {type: integer}, description: Seconds to wait before retrying.}
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /browse/sessions/{id}/downloads/{download_id}:
+    get:
+      tags: [Browse]
+      operationId: getBrowseDownload
+      summary: Save a downloaded file
+      description: Retrieve a ready file by its download ID. The response is an attachment with the captured filename.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: download_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: File bytes.
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        "429":
+          description: Download read allowance reached. Retry after the indicated delay.
+          headers:
+            Retry-After: {schema: {type: integer}, description: Seconds to wait before retrying.}
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /browse/sessions/{id}/connect:
+    post:
+      tags: [Browse]
+      operationId: connectBrowseSession
+      summary: Get a fresh connect URL for a running session
+      description: |
+        Returns a new `wss_url` for a session that is still running. Use it to
+        reconnect after your client lost its connection: the browser keeps its
+        pages, cookies and storage, and your automation picks up where it was.
+
+        Reconnecting needs a session created with `keep_alive_seconds`;
+        otherwise disconnecting ends the session. If the previous connection is
+        still open, connecting with the new URL replaces it.
+
+        Free. The session's own per-minute and bandwidth billing continues
+        unchanged.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, example: "bs_9fK2Qw7rX1mPzL0aVb3Ncg" }
+      responses:
+        "200":
+          description: A new connect URL.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowseSessionConnectSuccess"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: |
+            The session cannot be connected to right now. `error.code` says
+            why:
+
+              * `browse_session_not_ready` — it is still starting; retry in a
+                moment.
+              * `browse_session_ended`     — it has ended; `error.details.status`
+                carries its final status. Create a new session.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnvelopeError" }
+              example:
+                status: error
+                error:
+                  code: browse_session_ended
+                  message: this session has ended — start a new one
+                  details: { status: completed }
+        "429":
+          description: |
+            Too many connect requests. This route allows 30 per minute per
+            account; `error.details.reason` is `browse_connect_rate`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnvelopeError" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /browse/sessions/{id}/live:
+    post:
+      tags: [Browse]
+      operationId: viewBrowseSession
+      summary: Get a single-use read-only live view URL
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: Open the URL within 90 seconds to receive JPEG frames for up to five minutes. Mint a fresh URL for each connection. Normal closure (1000) uses lifetime_reached for renewal or session_ended to stop. Capacity closes the socket with code 1013 and reason account_limit, service_busy, or session_limit.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/EnvelopeBase"}
+                  - type: object
+                    required: [data, credits_used, credits_remaining]
+                    properties:
+                      credits_used: {type: integer, example: 0}
+                      credits_remaining: {type: integer}
+                      data:
+                        type: object
+                        required: [live_url, expires_at]
+                        properties:
+                          live_url: {type: string, format: uri}
+                          expires_at: {type: string, format: date-time}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {description: Access denied.}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {description: view_unavailable when live view is disabled. session_not_watchable until the first customer connection or when the session ends. Watching during keep-alive is supported.}
+        "502": {description: A temporary session status error. Retry the request.}
+        "429": {description: Retry after the rate limit window.}
+
+  /browse/sessions/{id}/recording:
+    get:
+      tags: [Browse]
+      operationId: fetchBrowseRecording
+      summary: Download a recording manifest or JPEG frame segment
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: format, in: query, schema: {type: string, enum: [json]}, description: Select the indexed JSON manifest when segment is omitted.}
+        - {name: segment, in: query, schema: {type: integer, minimum: 0}, description: Zero-based segment index. Omit to fetch the manifest.}
+      responses:
+        "200":
+          description: Binary BRM1 manifest (default), indexed JSON manifest, or timestamped JPEG segment.
+          headers:
+            X-Recording-Expires-At: {description: Expiry of a binary manifest’s recording., schema: {type: string, format: date-time}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [duration_ms, expires_at, segments]
+                properties:
+                  duration_ms: {type: integer, format: int64}
+                  expires_at: {type: string, format: date-time}
+                  segments:
+                    type: array
+                    description: Ordered by sequence. Frame times are milliseconds from capture start and may be null for earlier recordings.
+                    items:
+                      type: object
+                      required: [seq, first_frame_ms, last_frame_ms]
+                      properties:
+                        seq: {type: integer, minimum: 0}
+                        first_frame_ms: {type: [integer, "null"]}
+                        last_frame_ms: {type: [integer, "null"]}
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {description: Access denied.}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {description: Recording is still in progress.}
+        "500": {$ref: "#/components/responses/InternalError"}
+        "429":
+          description: Recording reads share a separate playback allowance per user (720/minute, burst 32).
+          headers:
+            Retry-After: {description: Seconds before retrying., schema: {type: integer}}
+
+  /browse/usage:
+    get:
+      tags: [Browse]
+      operationId: getBrowseUsage
+      summary: Plan caps, rolling usage, and spendable balance
+      description: |
+        Read rates and caps from here rather than hardcoding them, so your
+        integration always sees the current numbers.
+
+        Polling is free — `credits_used` is always 0.
+      responses:
+        "200":
+          description: Usage returned.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowseUsageSuccess"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /browse/profiles:
+    post:
+      tags: [Browse]
+      operationId: createBrowseProfile
+      summary: Create a persistent profile
+      description: |
+        A profile is durable browser state — cookies, `localStorage`,
+        `IndexedDB` — that persists across sessions, so automation signs in
+        once instead of every run.
+
+        A new profile is empty (`generation: 0`). The first `read_write`
+        session that closes cleanly saves generation 1.
+
+        Storing a profile is free, and a session with a profile bills exactly
+        as one without.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BrowseProfileRequest"
+      responses:
+        "201":
+          description: Profile created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowseProfileCreated"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "402": { $ref: "#/components/responses/PaymentRequired" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+    get:
+      tags: [Browse]
+      operationId: listBrowseProfiles
+      summary: List your profiles
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, default: 50, maximum: 200 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, default: 0 }
+      responses:
+        "200":
+          description: Profiles returned, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowseProfileListSuccess"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /browse/profiles/{id}:
+    get:
+      tags: [Browse]
+      operationId: getBrowseProfile
+      summary: One profile, with version history
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, example: "bp_7hK2Qw9rX1mPzL0aVb3Ncg" }
+      responses:
+        "200":
+          description: Profile returned.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowseProfileDetailSuccess"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+    delete:
+      tags: [Browse]
+      operationId: deleteBrowseProfile
+      summary: Delete a profile
+      description: |
+        Removes the profile and its stored state, and frees the name for reuse.
+        Close any session using it first.
+
+        A session takes a moment to finish settling after `browser.close()`
+        returns, so a delete issued immediately afterwards can still see it as
+        in use. Retry, or delete once the session reports `completed`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, example: "bp_7hK2Qw9rX1mPzL0aVb3Ncg" }
+      responses:
+        "200":
+          description: Profile deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowseProfileDeletedSuccess"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/ProfileInUse" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /browse/profiles/{id}/rollback:
+    post:
+      tags: [Browse]
+      operationId: rollbackBrowseProfile
+      summary: Roll a profile back to an earlier generation
+      description: |
+        Rollback **appends** rather than rewrites: the restored state becomes a
+        new generation and history is preserved, so a rollback can itself be
+        rolled back. The generation number therefore goes up.
+
+        Returns `404` if the requested generation is no longer retained.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, example: "bp_7hK2Qw9rX1mPzL0aVb3Ncg" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BrowseProfileRollbackRequest"
+      responses:
+        "200":
+          description: Rolled back.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowseProfileRollbackSuccess"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/ProfileInUse" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
 # ---------------------------------------------------------------------------
-# Components
+# Webhooks and components
 # ---------------------------------------------------------------------------
+
+webhooks:
+  smartBrowseSchedule:
+    post:
+      tags: [SmartBrowse]
+      summary: Receive run summaries and optional dataset changes on a schedule webhook
+      operationId: receiveSmartBrowseDelivery
+      security: []
+      description: |
+        Enable in the dashboard on an eligible schedule. Verify your configured
+        private header before processing a delivery. The same URL can also
+        receive separate best-effort completed or failed run summaries.
+        Monitor retries keep the same delivery and event IDs. The delivery
+        ID also appears in X-SmartBrowse-Delivery. Deduplicate before applying
+        changes. Respond with a 2xx status after persisting them.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: "#/components/schemas/SmartBrowseChanges"
+                - $ref: "#/components/schemas/SmartBrowseCompletion"
+      responses:
+        "2XX":
+          description: Delivery accepted.
 
 components:
   securitySchemes:
@@ -233,7 +950,7 @@ components:
 
     ErrorCode:
       type: string
-      description: Stable error code. SDKs branch on this.
+      description: Branch on the code and keep a fallback for new codes.
       enum:
         - invalid_request
         - unauthorized
@@ -242,57 +959,132 @@ components:
         - forbidden
         - not_found
         - conflict
+        - downloads_unavailable
         - account_deletion_pending
         - validation_failed
         - rate_limited
         - internal_error
         - service_unavailable
+        - browse_not_available
+        - browse_busy
+        - browse_unavailable
+        - browse_session_not_ready
+        - browse_session_ended
+        - recording_unavailable
+        - session_closed
+        - view_unavailable
+        - session_not_watchable
+        - profile_limit_reached
+        - profile_not_found
+        - profile_in_use
 
     # ---- /scrape ----------------------------------------------------------
     ScrapeRequest:
       type: object
-      required: [website_url]
+      anyOf:
+        - required: [website_url]
+        - required: [html]
+        - required: [markdown]
+      not: {required: [html, markdown]}
+      examples:
+        - website_url: https://example.com
+          format: markdown
+      description: Send `website_url`, or your own copy of the page as `html` or `markdown`.
       properties:
         website_url:
           type: string
           format: uri
+          description: |
+            The page to fetch. Required unless you send `html` or
+            `markdown`. Sent with them, it must be an absolute http(s)
+            URL; it isn't fetched, and is the base that the page's
+            relative links resolve against.
           example: "https://example.com"
+        html:
+          type: string
+          description: |
+            Your own copy of the page, as HTML, processed in place of
+            fetching `website_url`. At most 2 MB (2,097,152 bytes of
+            UTF-8). Send `html` or `markdown`, not both. Not accepted
+            with `stealth`, browser controls or `screenshot`.
+          example: "<html><body><h1>Widget</h1><p>Price: $19.99</p></body></html>"
+        markdown:
+          type: string
+          description: |
+            Your own copy of the page, as Markdown, processed in place of
+            fetching `website_url`. At most 2 MB (2,097,152 bytes of
+            UTF-8). Send `html` or `markdown`, not both. Not accepted
+            with `stealth`, browser controls or `screenshot`.
         clean:
           type: boolean
           default: false
-          description: Convert HTML to cleaned markdown.
-        parse_mode:
-          type: string
-          enum: [accurate, speed]
-          default: accurate
           description: |
-            Cleaner mode when `clean: true`. `accurate` is more forgiving
-            on malformed pages; `speed` is faster.
+            Return cleaned HTML: scripts, styles, cookie banners, ads,
+            forms and hidden elements removed. For Markdown, use `format`.
+        format:
+          type: string
+          enum: [html, markdown]
+          default: html
+          description: |
+            Form of the page body. `html` returns it in `html` (cleaned
+            when `clean: true`). `markdown` cleans the page and returns it
+            as Markdown in `markdown`; `html` is then null. The cleaning
+            options (`tag_truncate`, `include_tags`, `exclude_tags`) apply
+            to both. `formats` takes precedence when both are sent.
+        formats:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum: [markdown, html, raw_html, links, images, screenshot]
+          example: [markdown, links, screenshot]
+          description: |
+            Forms of the page to return, each in its own key of `data`:
+
+              * `markdown`: the cleaned page as Markdown.
+              * `html`: the cleaned page as HTML.
+              * `raw_html`: the page's HTML as loaded.
+              * `links`: the page's links.
+              * `images`: the page's images, as `{src, alt}` with absolute
+                URLs.
+              * `screenshot`: a PNG of the page, the same as
+                `screenshot: true` (send the `screenshot` object as well to
+                choose what it covers).
+
+            When `formats` is set, `format`, `clean` and `extract_links`
+            are not used. A form you don't list is `null` (`html`,
+            `markdown`, `links`) or left out (`raw_html`, `images`,
+            `screenshot`). A PDF's text comes back in `markdown` for any
+            of `markdown`, `html` and `raw_html`.
         tag_truncate:
           type: boolean
           default: true
           description: |
-            When `clean: true`, replace inline images with their alt text
-            to reduce noise. Disable to keep the original image tags.
+            When cleaning (`clean: true` or `format: "markdown"`), drop
+            inline data-URI images to reduce noise. Disable to keep them.
         extract_links:
           type: boolean
           default: false
-          description: Include a deduplicated list of outbound links.
+          description: Include a deduplicated list of the page's outbound links (HTML pages).
         include_tags:
           type: array
           items: { type: string }
-          description: "Whitelist of HTML tags to keep when `clean: true`."
+          description: "Whitelist of HTML tags to keep when cleaning (`clean: true` or `format: \"markdown\"`)."
         exclude_tags:
           type: array
           items: { type: string }
-          description: "Blacklist of HTML tags to drop when `clean: true`."
+          description: "Blacklist of HTML tags to drop when cleaning (`clean: true` or `format: \"markdown\"`)."
         headers:
           type: object
           additionalProperties: { type: string }
           description: |
-            Custom request headers forwarded to the fetcher (e.g. a
-            specific `User-Agent` or `Accept-Language`). Providing any
-            headers disables URL caching for this request.
+            Custom request headers sent with the fetch (e.g. a specific
+            `User-Agent` or `Accept-Language`). Applied to standard
+            fetches; pages loaded in a browser (`stealth: true`, or any
+            browser control) send the browser's own headers. With `html`
+            or `markdown` nothing is fetched, so headers aren't used and
+            the response carries a `headers_not_applied` warning.
+            Providing any headers disables URL caching for this request.
         max_age:
           type: integer
           minimum: 0
@@ -300,16 +1092,155 @@ components:
             URL-cache opt-in (three-state).
 
               * **Omitted**     — no cache: every call fetches fresh.
+              * **0**           — always fetch fresh, and store the
+                                  result for later callers.
               * **>0**          — return a cached entry if it's fresher
                                   than `max_age` seconds, otherwise fetch
-                                  and write.
+                                  and write. Values above 604800 (7 days)
+                                  are treated as 7 days.
 
-            Stealth requests, custom-headered requests, and URLs with
-            query strings or fragments are never cached.
+            Stealth requests, requests with browser controls or a
+            screenshot, requests that send `html` or `markdown`,
+            custom-headered requests, and URLs with query strings or
+            fragments are never cached.
         stealth:
           type: boolean
           default: false
-          description: Use stealth mode. +2 credits.
+          description: Use stealth mode. +4 credits.
+        wait_for:
+          $ref: "#/components/schemas/BrowserWaitFor"
+        actions:
+          type: array
+          maxItems: 20
+          description: |
+            Browser control. Steps to run on the page, in order, after
+            `wait_for` and before `scroll`: click a button, type into a
+            field, press a key, or wait. A step that can't run (no element
+            matches its selector, say) is skipped with an `action_failed`
+            warning and the remaining steps still run.
+          items: { $ref: "#/components/schemas/BrowserAction" }
+          example:
+            - { type: click, selector: "button.load-more" }
+            - { type: wait, selector: ".results li:nth-child(40)" }
+        scroll:
+          $ref: "#/components/schemas/BrowserScroll"
+        screenshot:
+          $ref: "#/components/schemas/ScreenshotOptions"
+
+    BrowserWaitFor:
+      type: object
+      description: |
+        Browser control. After the page loads, wait until exactly one of
+        these holds: an element matches `selector`, the page shows `text`,
+        or the page has stopped loading (`network_idle`). If it doesn't
+        hold within `timeout_ms`, the page is captured as it is, with a
+        `wait_condition_not_met` warning.
+      properties:
+        selector:
+          type: string
+          maxLength: 512
+          description: CSS selector to wait for.
+          example: ".price"
+        text:
+          type: string
+          maxLength: 1024
+          description: Text the page must show (case-sensitive).
+          example: "In stock"
+        network_idle:
+          type: boolean
+          description: |
+            Wait until the page has made no new requests for half a second,
+            with no more than two still open.
+        timeout_ms:
+          type: integer
+          minimum: 1
+          maximum: 15000
+          default: 10000
+          description: How long to wait, in milliseconds.
+
+    BrowserScroll:
+      type: object
+      description: |
+        Browser control. Scroll to the bottom of the page to load more
+        content, after `wait_for` and `actions`. Give exactly one of
+        `times` or `until_selector_count`. Scrolling stops early when the
+        page stops growing.
+      properties:
+        times:
+          type: integer
+          minimum: 1
+          maximum: 30
+          description: How many times to scroll to the bottom.
+          example: 5
+        until_selector_count:
+          type: object
+          required: [selector, count]
+          description: |
+            Scroll until at least `count` elements match `selector`, up to
+            30 scrolls. Fewer found adds a `wait_condition_not_met` warning.
+          properties:
+            selector:
+              type: string
+              maxLength: 512
+              example: ".product-card"
+            count:
+              type: integer
+              minimum: 1
+              maximum: 10000
+              example: 100
+
+    BrowserAction:
+      type: object
+      required: [type]
+      description: |
+        One step of `actions`. The fields it takes depend on `type`:
+
+          * `click`: `selector`. Clicks the first matching element.
+          * `type`: `selector`, `text`. Types `text` into the first matching
+            element.
+          * `press`: `key`, and optionally `selector` to focus first. `key`
+            is a single character or one of `Enter`, `Tab`, `Escape`,
+            `Backspace`, `Delete`, `Space`, `ArrowUp`, `ArrowDown`,
+            `ArrowLeft`, `ArrowRight`, `PageUp`, `PageDown`, `Home`, `End`.
+          * `wait`: `ms` to pause, or `selector` (with optional
+            `timeout_ms`) to wait for an element.
+          * `scroll`: no fields. Scrolls to the bottom of the page once.
+
+        After a click or key press, the step waits briefly for the page to
+        finish what it started loading.
+
+        **Limits:** at most 20 steps; each wait at most 15000 ms; all of
+        `wait_for` and the `wait` steps together at most 30000 ms (a wait
+        on a selector counts its `timeout_ms`, 10000 when omitted); `text`
+        at most 1024 bytes; selectors at most 512 bytes. Browser controls
+        stop after 30 seconds in total, and the page is captured with a
+        `controls_time_limit_reached` warning. A request over a limit is
+        rejected with `validation_failed`.
+      properties:
+        type:
+          type: string
+          enum: [click, type, press, wait, scroll]
+        selector:
+          type: string
+          maxLength: 512
+          example: "#search"
+        text:
+          type: string
+          maxLength: 1024
+          example: "running shoes"
+        key:
+          type: string
+          example: Enter
+        ms:
+          type: integer
+          minimum: 1
+          maximum: 15000
+          example: 1000
+        timeout_ms:
+          type: integer
+          minimum: 1
+          maximum: 15000
+          default: 10000
 
     LinkInfo:
       type: object
@@ -317,42 +1248,344 @@ components:
         url: { type: string, format: uri }
         text: { type: string }
 
+    ImageInfo:
+      type: object
+      required: [src, alt]
+      properties:
+        src:
+          type: string
+          format: uri
+          description: The image's URL, absolute.
+        alt:
+          type: string
+          description: The image's alt text; empty when it has none.
+
+    ScreenshotOptions:
+      description: |
+        A PNG of the page, taken in a real browser once it has loaded and
+        any browser controls have run. Send `true` for the visible part of
+        the page, or an object to choose: `full_page` for the whole page,
+        or `selector` for one element. `false` or omitted takes none.
+
+        A screenshot is at most 16384 pixels on a side and 10 MB; a larger
+        page is captured from the top down to that size, with a
+        `screenshot_truncated` warning. It is billed at the browser rate,
+        the same as `stealth: true`, with no extra charge for the
+        screenshot; see the pricing page.
+      oneOf:
+        - type: boolean
+        - type: object
+          properties:
+            full_page:
+              type: boolean
+              default: false
+              description: Capture the whole page, not only the visible part.
+            selector:
+              type: string
+              maxLength: 512
+              description: |
+                Capture the first element matching this CSS selector. If
+                none matches, the response has `screenshot: null` and a
+                `screenshot_unavailable` warning.
+          description: Give `full_page` or `selector`, not both.
+      example: { full_page: true }
+
+    Screenshot:
+      type: object
+      required: [url, expires_at, width, height]
+      description: |
+        A screenshot of the page. `url` is a private link to the PNG: anyone
+        who has the link can open it until `expires_at`, 24 hours after the
+        request, without an API key, so share it only with people who should
+        see the page. Download the image if you need it for longer. For 30
+        days after the request, the request's entry in your dashboard's usage
+        history shows the screenshot with a fresh link.
+      properties:
+        url:
+          type: string
+          format: uri
+        expires_at:
+          type: string
+          format: date-time
+          description: When `url` stops working.
+        width:
+          type: integer
+          description: Image width in pixels.
+          example: 1280
+        height:
+          type: integer
+          description: Image height in pixels.
+          example: 800
+
     PageMetadata:
       type: object
+      description: |
+        Signals read from the page's `<head>`. Every key is always present;
+        a value the page doesn't declare is null. URL values (`canonical`,
+        `image`, `favicon`) are absolute when the page was fetched from
+        `website_url`.
       properties:
-        title: { type: [string, "null"] }
-        description: { type: [string, "null"] }
-        language: { type: [string, "null"] }
+        title:
+          type: [string, "null"]
+          description: The `<title>` text.
+        description:
+          type: [string, "null"]
+          description: The meta description, or `og:description` when there is none.
+        language:
+          type: [string, "null"]
+          description: The `<html lang>` value.
+        canonical:
+          type: [string, "null"]
+          description: The `rel="canonical"` link.
+        author:
+          type: [string, "null"]
+          description: The meta `author` or `article:author`.
+        keywords:
+          type: [array, "null"]
+          items: { type: string }
+          description: The meta `keywords`, split on commas.
+        site_name:
+          type: [string, "null"]
+          description: The `og:site_name`.
+        image:
+          type: [string, "null"]
+          description: The `og:image`, or the Twitter card image.
+        type:
+          type: [string, "null"]
+          description: The `og:type` (e.g. `article`, `website`).
+        published_time:
+          type: [string, "null"]
+          description: The article's published time, as the page declares it.
+        modified_time:
+          type: [string, "null"]
+          description: The article's modified time, as the page declares it.
+        favicon:
+          type: [string, "null"]
+          description: The `rel="icon"` (or `shortcut icon`) link.
+
+    StructuredData:
+      type: object
+      description: |
+        Machine-readable data embedded in the page. Each list is null when
+        the page has none of that kind.
+      properties:
+        json_ld:
+          type: [array, "null"]
+          description: |
+            Each `<script type="application/ld+json">` block, parsed, in page
+            order. A block holding an array stays one array element.
+          items: {}
+        microdata:
+          type: [array, "null"]
+          description: |
+            Top-level microdata items (`itemscope`). Each item has an optional
+            `type` (its `itemtype`) and a `properties` object of `itemprop`
+            name to value. Nested items are objects of the same shape; a
+            repeated property becomes an array.
+          items:
+            type: object
+            properties:
+              type: { type: string }
+              properties:
+                type: object
+                additionalProperties: true
+        pagination:
+          type: [object, "null"]
+          description: The page's `rel="next"` / `rel="prev"` links. Null when it has neither.
+          properties:
+            next: { type: [string, "null"] }
+            prev: { type: [string, "null"] }
+
+    ResponseSource:
+      type: object
+      required: [final_url, status_code, browser, cached]
+      description: Where the page in this response came from.
+      properties:
+        final_url:
+          type: [string, "null"]
+          description: |
+            The page's URL after any redirects. Null when you sent the content
+            yourself (`html` / `markdown`).
+          example: "https://example.com/products/"
+        status_code:
+          type: [integer, "null"]
+          description: |
+            The HTTP status the site answered with. Null when you sent the
+            content yourself, or when the status isn't available.
+          example: 200
+        browser:
+          type: boolean
+          description: "True when the page was loaded and rendered in a browser (`stealth: true`, or any browser control)."
+        cached:
+          type: boolean
+          description: |
+            True when a stored copy of the page served this request instead of
+            a new fetch: a copy you accepted with `max_age`, or one fetched
+            moments earlier. `final_url` and `status_code` then describe
+            the fetch that copy came from.
+
+    ResponseWarning:
+      type: object
+      required: [code, message]
+      description: |
+        A note about a successful response that you may want to act on.
+        Match on `code`, which is stable; `message` is for people and may be
+        reworded. New codes can appear over time, so ignore any you don't
+        recognize.
+      properties:
+        code:
+          type: string
+          description: |
+            * `headers_not_applied`: you set `headers` on a request loaded
+              in a browser (`stealth: true`, or browser controls), which
+              sends its own headers, or on a request that sent its own
+              `html` or `markdown`, so no page was fetched.
+            * `list_possibly_incomplete`: a list in `result` holds fewer
+              items than the page shows rows of the same kind. Carries
+              `path`, `returned` and `detected`.
+            * `output_truncated`: the answer reached the maximum output
+              length, so its end may be missing. Most likely with
+              `plain_text: true`.
+            * `content_truncated`: the page is longer than one extraction
+              reads, so the answer covers its first part. Use
+              `include_tags` or `exclude_tags` to focus on the part you
+              need.
+            * `value_not_found`: the page doesn't show a value for a field
+              your `output_schema` asks for, so it is `null` in `result`.
+              One per field; carries `path`.
+            * `no_data_found`: none of the requested values were found on
+              the page. Check that the URL shows the data and that
+              `user_prompt` describes it.
+            * `value_corrected`: a link in `result` was corrected to the
+              one matching link on the page. One per field; carries
+              `path`. Links in `result` are absolute, resolved against
+              the page.
+            * `browser_used`: you set browser controls or `screenshot`
+              without `stealth: true`. They run in a browser, so the page
+              was loaded in one and billed at the browser rate.
+            * `wait_condition_not_met`: `wait_for`, a `wait` step with a
+              selector, or `scroll.until_selector_count` didn't see its
+              condition in time. The page was captured as it was. A
+              `wait` step's warning carries `step`.
+            * `action_failed`: an `actions` step couldn't run, for example
+              because no element matched its selector. The other steps
+              ran. Carries `step`.
+            * `controls_time_limit_reached`: the browser controls reached
+              their 30-second limit, so the remaining steps didn't run
+              and the page was captured as it was. Carries `step` when it
+              stopped inside `actions`.
+            * `screenshot_truncated`: the page was larger than a
+              screenshot holds (16384 pixels on a side, or 10 MB), so the
+              screenshot shows its top part.
+            * `screenshot_unavailable`: you asked for a screenshot and
+              none is returned (`screenshot` is null), for example because
+              no element matched `screenshot.selector`. The rest of the
+              response is complete.
+          example: headers_not_applied
+        message:
+          type: string
+          example: "Custom headers apply to standard fetches. This page was loaded in a browser, which sends its own headers."
+        path:
+          type: string
+          description: |
+            `list_possibly_incomplete`, `value_not_found` and
+            `value_corrected`. Where the list or field sits in `result`, as dot-separated keys (`jobs`,
+            `data.items`), with `[]` for the items of a list
+            (`jobs[].salary`); empty when `result` is the list itself.
+          example: jobs
+        returned:
+          type: integer
+          description: "`list_possibly_incomplete` only. Items the list holds."
+          example: 5
+        detected:
+          type: integer
+          description: |
+            `list_possibly_incomplete` only. Rows of the same kind found on
+            the page; an estimate.
+          example: 50
+        step:
+          type: integer
+          description: |
+            `action_failed`, and `wait_condition_not_met` or
+            `controls_time_limit_reached` inside `actions`: the index of the
+            step in `actions`, from 0.
+          example: 0
 
     ScrapeData:
       type: object
-      required: [request_id]
+      required: [request_id, source, warnings]
       properties:
         request_id:
           type: string
           description: Extraction id. Distinct from the envelope's `request_id`.
         html:
+          type: [string, "null"]
+          description: |
+            The page's HTML: raw by default, cleaned when `clean: true`.
+            Null when `format: "markdown"`. For a PDF it carries the
+            extracted markdown. With `formats`: the cleaned page when
+            `html` is listed, null otherwise.
+        markdown:
+          type: [string, "null"]
+          description: |
+            The cleaned page as Markdown when `format: "markdown"` or
+            `formats` lists `markdown` (for a PDF, its extracted
+            markdown). Null otherwise.
+        raw_html:
           type: string
-          description: "Raw HTML, or markdown when `clean: true`."
+          description: |
+            The page's HTML as loaded. Present only when `formats` lists
+            `raw_html`.
         content_type:
           type: string
-          enum: [html, pdf]
+          enum: [html, pdf, markdown]
           description: |
             `html` for normal pages, `pdf` when the URL served a PDF
-            (the `html` field then carries the extracted markdown).
+            (the `html` field then carries the extracted markdown), and
+            `markdown` when you sent `markdown` (returned the same way as
+            a PDF's text).
         cleaned:
           type: boolean
-          description: "True when the cleaner pass actually ran (HTML + `clean: true`)."
+          description: "True when the page was cleaned (HTML with `clean: true`, `format: \"markdown\"`, or `formats` listing `html` or `markdown`)."
         links:
-          type: array
-          description: "Present only when `extract_links: true`."
+          type: [array, "null"]
+          description: "The page's links when `extract_links: true` or `formats` lists `links` (`[]` when it has none). Null otherwise."
           items: { $ref: "#/components/schemas/LinkInfo" }
+        images:
+          type: array
+          description: |
+            The page's images, in page order, without duplicates (`[]`
+            when it has none). Present only when `formats` lists `images`.
+          items: { $ref: "#/components/schemas/ImageInfo" }
+        screenshot:
+          description: |
+            Present when you asked for a screenshot (`screenshot`, or
+            `screenshot` in `formats`). Null when none could be returned;
+            a `screenshot_unavailable` warning says why.
+          oneOf:
+            - $ref: "#/components/schemas/Screenshot"
+            - type: "null"
         metadata:
-          allOf: [{ $ref: "#/components/schemas/PageMetadata" }]
+          oneOf:
+            - $ref: "#/components/schemas/PageMetadata"
+            - type: "null"
           description: "HTML-only. Null for PDFs."
+        structured_data:
+          oneOf:
+            - $ref: "#/components/schemas/StructuredData"
+            - type: "null"
+          description: |
+            JSON-LD, microdata and pagination links embedded in the page.
+            HTML-only; null for PDFs and for pages that embed none.
         latency_ms:
-          type: integer
+          type: [integer, "null"]
           description: Total fetch time in milliseconds.
+        source:
+          $ref: "#/components/schemas/ResponseSource"
+        warnings:
+          type: array
+          description: Notes about this response. Always present; `[]` when there are none.
+          items: { $ref: "#/components/schemas/ResponseWarning" }
 
     ScrapeSuccess:
       allOf:
@@ -368,12 +1601,41 @@ components:
     # ---- /smartscraper ----------------------------------------------------
     SmartScraperRequest:
       type: object
-      required: [website_url, user_prompt]
+      anyOf:
+        - required: [website_url]
+        - required: [html]
+        - required: [markdown]
+      not: {required: [html, markdown]}
+      examples:
+        - website_url: https://example.com
+          user_prompt: Extract the page title.
+      description: Send `website_url`, or your own copy of the page as `html` or `markdown`, plus `user_prompt`.
+      required: [user_prompt]
       properties:
         website_url:
           type: string
           format: uri
+          description: |
+            The page to fetch. Required unless you send `html` or
+            `markdown`. Sent with them, it must be an absolute http(s)
+            URL; it isn't fetched, and is the base that the page's
+            relative links resolve against.
           example: "https://news.ycombinator.com"
+        html:
+          type: string
+          description: |
+            Your own copy of the page, as HTML, processed in place of
+            fetching `website_url`. At most 2 MB (2,097,152 bytes of
+            UTF-8). Send `html` or `markdown`, not both. Not accepted
+            with `stealth`, browser controls or `screenshot`.
+          example: "<html><body><h1>Widget</h1><p>Price: $19.99</p></body></html>"
+        markdown:
+          type: string
+          description: |
+            Your own copy of the page, as Markdown, processed in place of
+            fetching `website_url`. At most 2 MB (2,097,152 bytes of
+            UTF-8). Send `html` or `markdown`, not both. Not accepted
+            with `stealth`, browser controls or `screenshot`.
         user_prompt:
           type: string
           description: Plain-English description of what to extract.
@@ -382,9 +1644,13 @@ components:
           type: object
           additionalProperties: true
           description: |
-            JSON Schema enforced on the extracted output. When supplied,
-            the result is validated against the schema and one repair
-            attempt is made before returning `validation_failed`.
+            JSON Schema for the extracted output. `result` follows it, with
+            one exception: a field the page doesn't show comes back `null`,
+            even where the schema gives it another type, and a
+            `value_not_found` warning names it. To make that part of your
+            schema, type such fields as nullable, for example
+            `["string", "null"]`. When the output can't be made to match
+            the schema, the request returns `validation_failed`.
             Providing both `user_prompt` and `output_schema` gives the
             best results.
           example:
@@ -410,13 +1676,6 @@ components:
           enum: [low, medium, high]
           default: medium
           description: How exhaustively to populate the result.
-        parse_mode:
-          type: string
-          enum: [accurate, speed]
-          default: accurate
-          description: |
-            Cleaner mode. `accurate` is more forgiving on malformed pages;
-            `speed` is faster.
         plain_text:
           type: boolean
           default: false
@@ -433,39 +1692,61 @@ components:
           description: Blacklist of HTML tags to drop before extraction.
         reduce_content:
           type: boolean
-          description: |
-            Trim long content before extraction. Helps on pages with lots
-            of repetitive boilerplate. Uses a sensible default when omitted.
-        experimental:
-          type: boolean
           default: false
           description: |
-            Opt in to an alternate extraction path that can do better on
-            hard-to-parse pages. Behavior may change without notice.
+            When true, long pages are condensed to the parts most relevant
+            to your prompt before extraction. Short pages are always used
+            in full.
         headers:
           type: object
           additionalProperties: { type: string }
           description: |
-            Custom request headers forwarded to the fetcher. Providing
-            any headers disables URL caching for this request.
+            Custom request headers sent with the fetch (e.g. a specific
+            `User-Agent` or `Accept-Language`). Applied to standard
+            fetches; pages loaded in a browser (`stealth: true`, or any
+            browser control) send the browser's own headers. With `html`
+            or `markdown` nothing is fetched, so headers aren't used and
+            the response carries a `headers_not_applied` warning.
+            Providing any headers disables URL caching for this request.
         max_age:
           type: integer
           minimum: 0
           description: |
             URL-cache opt-in — same three-state semantics as `/scrape`
             (omitted = no cache, 0 = bypass read but write on miss,
-            `>0` = return entries fresher than N seconds).
+            `>0` = return entries fresher than N seconds, up to 7 days).
 
-            Stealth requests, custom-headered requests, and URLs with
-            query strings or fragments are never cached.
+            Stealth requests, requests with browser controls or a
+            screenshot, requests that send `html` or `markdown`,
+            custom-headered requests, and URLs with query strings or
+            fragments are never cached.
         stealth:
           type: boolean
           default: false
           description: Use stealth mode. +5 credits.
+        wait_for:
+          $ref: "#/components/schemas/BrowserWaitFor"
+        actions:
+          type: array
+          maxItems: 20
+          description: |
+            Browser control. Steps to run on the page, in order, after
+            `wait_for` and before `scroll`: click a button, type into a
+            field, press a key, or wait. A step that can't run (no element
+            matches its selector, say) is skipped with an `action_failed`
+            warning and the remaining steps still run.
+          items: { $ref: "#/components/schemas/BrowserAction" }
+          example:
+            - { type: click, selector: "button.load-more" }
+            - { type: wait, selector: ".results li:nth-child(40)" }
+        scroll:
+          $ref: "#/components/schemas/BrowserScroll"
+        screenshot:
+          $ref: "#/components/schemas/ScreenshotOptions"
 
     SmartScraperData:
       type: object
-      required: [request_id]
+      required: [request_id, source, warnings]
       properties:
         request_id:
           type: string
@@ -475,7 +1756,8 @@ components:
             The extracted output.
 
               * When `output_schema` is supplied → a JSON object that
-                matches the schema.
+                matches the schema. A field the page doesn't show is
+                `null`, with a `value_not_found` warning.
               * When `plain_text: true` → a string.
               * Otherwise → a free-shape JSON object inferred from
                 `user_prompt`.
@@ -485,9 +1767,23 @@ components:
             - type: array
               items: {}
             - type: string
+            - type: "null"
         latency_ms:
-          type: integer
+          type: [integer, "null"]
           description: Total extraction time in milliseconds.
+        source:
+          $ref: "#/components/schemas/ResponseSource"
+        warnings:
+          type: array
+          description: Notes about this response. Always present; `[]` when there are none.
+          items: { $ref: "#/components/schemas/ResponseWarning" }
+        screenshot:
+          description: |
+            Present when you sent `screenshot`. Null when none could be
+            returned; a `screenshot_unavailable` warning says why.
+          oneOf:
+            - $ref: "#/components/schemas/Screenshot"
+            - type: "null"
 
     SmartScraperSuccess:
       allOf:
@@ -501,6 +1797,52 @@ components:
             credits_remaining: { type: integer, example: 495 }
 
     # ---- /smartbrowse ----------------------------------------------------
+    SmartBrowseCompletion:
+      type: object
+      description: Best-effort schedule summary. Fetch the run by ID for rows.
+      required: [event, status, recipe_id, run_id, timestamp, pages_extracted, items_extracted, credits_used]
+      properties:
+        event: { type: string, enum: [completed, failed] }
+        status: { type: string, enum: [completed, failed] }
+        recipe_id: { type: string }
+        run_id: { type: string }
+        timestamp: { type: string, format: date-time }
+        coverage: { type: string }
+        review_needed: { type: boolean }
+        stop_reason: { $ref: "#/components/schemas/SmartBrowseStopReason" }
+        stopped_at_page: { type: integer }
+        pages_extracted: { type: integer }
+        items_extracted: { type: integer }
+        credits_used: { type: integer }
+        mode: { type: string }
+        drift: { type: number }
+        warnings: { type: array, items: { type: string } }
+        error: { type: string }
+        inputs: { $ref: "#/components/schemas/SmartBrowseRunInputs" }
+        enrichment: { type: object, additionalProperties: true }
+
+    SmartBrowseChanges:
+      type: object
+      required: [event, delivery_id, recipe_id, run_id, attempt, timestamp, events]
+      properties:
+        event: { type: string, const: smartbrowse.monitor }
+        delivery_id: { type: string }
+        recipe_id: { type: string }
+        run_id: { type: string }
+        attempt: { type: integer, minimum: 1 }
+        timestamp: { type: string, format: date-time }
+        events:
+          type: array
+          items:
+            type: object
+            required: [id, kind, key]
+            properties:
+              id: { type: string }
+              kind: { type: string, enum: [added, edited, removed, threshold] }
+              key: { type: string }
+              before: { type: object, additionalProperties: true }
+              after: { type: object, additionalProperties: true }
+
     SmartBrowseRunDispatchData:
       type: object
       required: [run_id, recipe_id, run_status, poll_url, created_at]
@@ -515,15 +1857,38 @@ components:
           description: Opaque recipe ID (~11 base62 chars).
         run_status:
           type: string
-          enum: [running]
+          enum: [queued, running]
           description: |
-            Always `running` on dispatch. The envelope's outer `status` is
-            `queued` (no work billed yet); the `run_status` here describes
-            the run's own lifecycle.
+            The outer status is queued. A queued run_status means that startup
+            is unconfirmed. The run still reserves pages and can finish and incur
+            charges. Poll the same ID before starting another run.
+        trigger: { $ref: "#/components/schemas/SmartBrowseRunTrigger" }
         poll_url:
           type: string
           example: "/v1/smartbrowse/runs/k7Xb9dRmQ2p"
         created_at: { type: string, format: date-time }
+
+    SmartBrowseRunRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        inputs:
+          $ref: "#/components/schemas/SmartBrowseRunInputs"
+
+    SmartBrowseRunInputs:
+      type: object
+      description: |
+        Values for the recipe's inputs, by input name. Each value is text of
+        at most 1,024 bytes. For a dropdown, give the option's value or its
+        visible label. A name the recipe doesn't define is rejected with
+        `400`. Empty text is an explicit override. Option availability is
+        checked during replay. The byte limit applies to UTF-8 encoded text.
+      propertyNames:
+        pattern: '^[a-z][a-z0-9_]{0,31}$'
+      additionalProperties:
+        type: string
+        maxLength: 1024
+      example: { "q": "standing desk", "sort": "Newest" }
 
     SmartBrowseRunQueued:
       allOf:
@@ -556,7 +1921,30 @@ components:
           example: "m3Yc2tFvN8q"
           description: Opaque recipe ID (~11 base62 chars).
         run_status: { $ref: "#/components/schemas/SmartBrowseRunStatus" }
-        pages_extracted: { type: integer }
+        coverage:
+          type: string
+          enum: [pending, none, single_page, end_of_list, limited, sample, partial, uncertain, unknown]
+          description: |
+            How much of the list the run collected. Check stop_reason for
+            details and credits_used for the charge. A sample covers the first
+            page. A single_page run did no paging. An end_of_list run detected
+            no further pages. An uncertain run could not confirm the end,
+            for example when the first page lacked the saved Next button or
+            a subsequent page was empty or repeated. A limited run reached
+            a recipe, plan or credit limit. A partial run retained results
+            from an incomplete collection. None means no usable output.
+            Treat absent or unknown coverage conservatively. Never infer
+            removals from incomplete results.
+        review_needed:
+          type: boolean
+          description: |
+            Review the returned data for unexpected stops, missing coverage,
+            changed matches, warnings or failed sample checks. A false value
+            does not certify correctness. Check run_status and coverage too.
+            Run webhooks include coverage and review_needed alongside status.
+        pages_extracted:
+          type: integer
+          description: Retained listing pages plus distinct detail pages that returned data. Only listing pages appear in result.pages.
         items_extracted: { type: integer }
         credits_used: { type: integer }
         started_at: { type: [string, "null"], format: date-time }
@@ -564,12 +1952,39 @@ components:
         error:
           type: string
           description: Set only on `failed` / `cancelled` runs. Omitted otherwise.
+        stop_reason:
+          $ref: "#/components/schemas/SmartBrowseStopReason"
+        stopped_at_page:
+          type: integer
+          description: |
+            The page a completed run stopped at, when `stop_reason` is
+            `same_page`, `empty_page`, `page_failed` or `time_limit`. Pages
+            before it are in the result. Omitted otherwise.
+        effective_cap:
+          type: integer
+          description: |
+            The most pages this run could collect, set when it started: your
+            plan's pages per run, or fewer for a saved ceiling, sample or limited balance.
+            For an enriched run this also bounds all attempts, including failures and retries.
+        clamped_by_credits:
+          type: [boolean, "null"]
+          description: |
+            `true` when your balance set `effective_cap` (it covered fewer pages
+            than the requested limit), `false` for plan, recipe or sample limits. Recorded
+            when the run started. `null` for runs started before this field
+            was introduced.
         result:
           type: object
-          description: Present once `run_status` is `completed`. Omitted while running.
+          description: |
+            Read rows only on completed runs. Failed runs can include
+            diagnostics with null pages. Run history omits result.
           properties:
             pages:
-              type: array
+              type: [array, "null"]
+              description: |
+                One entry per retained listing page, in order. Ignore item keys
+                beginning with `__` in exports and comparisons. These are reserved
+                for replay metadata and can change between runs.
               items:
                 type: object
                 properties:
@@ -578,12 +1993,247 @@ components:
                     items:
                       type: object
                       additionalProperties: true
+                  url:
+                    type: string
+                    description: The address the page's items were read from.
+            enrichment:
+              type: object
+              description: >
+                Usage for one enriched run. Attempts share effective_cap. Each item includes
+                detail_status (matched, partial, missing, unsupported, unavailable, no_match,
+                limit or interrupted). Missing or uncertain detail cells are null.
+                A partial match retains verified values. A profile with no verified values
+                returns no_match and adds no retained page.
+              properties:
+                listing_attempts: { type: integer }
+                listing_pages: { type: integer }
+                listing_stop: { type: string }
+                detail_attempts: { type: integer }
+                detail_pages: { type: integer }
+                retries: { type: integer }
+                incomplete_rows: { type: integer }
             mode: { type: string }
             drift: { type: number }
             warnings:
               type: array
+              description: Notes on how the page matched the recipe.
               items: { type: string }
+            stop_reason:
+              $ref: "#/components/schemas/SmartBrowseStopReason"
+            stopped_at_page:
+              type: integer
+              description: Same as `stopped_at_page` on the run.
         created_at: { type: string, format: date-time }
+        trigger:
+          oneOf:
+            - $ref: "#/components/schemas/SmartBrowseRunTrigger"
+            - type: "null"
+          description: What started the run. `null` for runs from before triggers were recorded.
+        api_key_id:
+          type: integer
+          description: The API key that started the run, when `trigger` is `api`.
+        schedule_id:
+          type: string
+          description: The schedule that started the run, when `trigger` is `schedule`. Omitted once that schedule is deleted.
+        inputs:
+          type: object
+          additionalProperties: { type: string }
+          description: |
+            The inputs the run was started with. Omitted when it was started
+            without any; inputs it didn't set used the values saved with the
+            recipe.
+
+    SmartBrowseStopReason:
+      type: string
+      enum: [single_page, end_of_list, page_cap, recipe_limit, row_target, same_page, empty_page, page_failed, time_limit, detail_partial]
+      description: |
+        Why a completed run stopped collecting pages. Set on `completed` runs.
+
+        - `detail_partial`: some details are incomplete. Check result.enrichment.listing_stop and each item's detail_status.
+        - `single_page`: the recipe reads one page.
+        - `end_of_list`: the run detected no further pages.
+        - `page_cap`: the run reached its allowance (`effective_cap`), with one slot reserved for a profile on enriched recipes.
+        - `row_target`: the requested number of unique rows was collected. More rows may exist.
+        - `recipe_limit`: the run reached the page or item limit saved with the recipe.
+        - `same_page`: the next page repeated one already collected.
+        - `empty_page`: the next page had no matching items.
+        - `page_failed`: the next page couldn't be loaded.
+        - `time_limit`: the run stopped to stay within its time limit.
+
+        Every page collected before the stop is in the result, and only those
+        pages are charged.
+
+    SmartBrowseRunTrigger:
+      type: string
+      enum: [manual, api, schedule]
+      description: |
+        What started a run: `manual` from the dashboard, `api` with an API
+        key, `schedule` from a recurring schedule.
+
+    SmartBrowseRunList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          description: Newest first. `result` is not included; fetch the run by ID for it.
+          items: { $ref: "#/components/schemas/SmartBrowseRunData" }
+
+    SmartBrowseRecipeSummary:
+      type: object
+      required: [id, name, url, status, run_count, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          example: "m3Yc2tFvN8q"
+          description: Opaque recipe ID (~11 base62 chars). Pass it to the run endpoint.
+        name: { type: string, example: "Product listings" }
+        url:
+          type: string
+          example: "https://example.com/products"
+          description: The page the recipe opens on each run.
+        domain_pattern: { type: string }
+        status:
+          type: string
+          enum: [draft, published]
+        run_count:
+          type: integer
+          description: Number of completed runs.
+        last_run_at:
+          type: string
+          format: date-time
+          description: When the recipe last started a run, whatever its outcome. Omitted if it has never run.
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    SmartBrowseStep:
+      type: object
+      additionalProperties: true
+      properties:
+        kind: { type: string }
+        param:
+          type: [string, "null"]
+          description: Optional override name on a type or select step.
+        value:
+          type: [string, "null"]
+          description: Saved default for a named step.
+
+    SmartBrowseRecipe:
+      allOf:
+        - $ref: "#/components/schemas/SmartBrowseRecipeSummary"
+        - type: object
+          properties:
+            user_id: { type: integer }
+            schema:
+              type: object
+              additionalProperties: true
+              description: The saved fields and how each one is located on the page.
+            structural_fingerprint:
+              type: object
+              additionalProperties: true
+              description: A saved outline of the page structure that keeps fields matching when the layout shifts.
+            action_chain:
+              type: object
+              properties:
+                setup:
+                  type: [array, "null"]
+                  items: { $ref: "#/components/schemas/SmartBrowseStep" }
+                eachPage:
+                  type: [array, "null"]
+                  items: { $ref: "#/components/schemas/SmartBrowseStep" }
+                enrichment:
+                  type: object
+                  description: >
+                    One level of same-origin static detail text, joined to the saved href column.
+                    Eligible rows with the same URL share a read. Runs use one shared allowance
+                    per input. Version 1 recipes remain readable but require fresh field selection
+                    before replay. Only guarded version 2 mappings can run when enabled.
+                  properties:
+                    version: { type: integer, enum: [1, 2] }
+                    source: { type: string }
+                    maxPages: { type: integer, minimum: 2, maximum: 1001 }
+                    fields:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          name: { type: string }
+                          kind: { type: string, const: text }
+                          path:
+                            type: array
+                            description: >
+                              Body-relative steps. In version 2 a text leaf requires a unique
+                              className for its tag and indexAmongSameTagSiblings of -1.
+                              An ancestor can instead use sameTagCount of 1 and indexAmongSameTagSiblings of 0.
+                            items: { type: object }
+                rowTarget:
+                  type: integer
+                  minimum: 1
+                  maximum: 100000
+                  description: Stop at this many distinct output rows, comparing all selected values in page order.
+                pageLimit:
+                  type: integer
+                  minimum: 1
+                  maximum: 1001
+                  description: Maximum listing pages including the first. Enrichment has a shared maxPages ceiling. Plan and available credits can lower it.
+              additionalProperties: true
+              description: |
+                Steps replayed on each run, such as closing a banner or
+                searching. A step with a `param` name is an input: a run can
+                set its value with `inputs`.
+
+    SmartBrowseRecipeList:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/SmartBrowseRecipeSummary" }
+        total: { type: integer, description: Recipes on your account. }
+        limit: { type: integer }
+        offset: { type: integer }
+
+    SmartBrowseRecipeListSuccess:
+      allOf:
+        - $ref: "#/components/schemas/EnvelopeBase"
+        - type: object
+          required: [data, credits_used, credits_remaining]
+          properties:
+            status: { type: string, enum: [completed] }
+            data: { $ref: "#/components/schemas/SmartBrowseRecipeList" }
+            credits_used:
+              type: integer
+              description: Always 0. Reading recipes is free.
+              example: 0
+            credits_remaining: { type: integer }
+
+    SmartBrowseRecipeSuccess:
+      allOf:
+        - $ref: "#/components/schemas/EnvelopeBase"
+        - type: object
+          required: [data, credits_used, credits_remaining]
+          properties:
+            status: { type: string, enum: [completed] }
+            data: { $ref: "#/components/schemas/SmartBrowseRecipe" }
+            credits_used:
+              type: integer
+              description: Always 0. Reading a recipe is free.
+              example: 0
+            credits_remaining: { type: integer }
+
+    SmartBrowseRunListSuccess:
+      allOf:
+        - $ref: "#/components/schemas/EnvelopeBase"
+        - type: object
+          required: [data, credits_used, credits_remaining]
+          properties:
+            status: { type: string, enum: [completed] }
+            data: { $ref: "#/components/schemas/SmartBrowseRunList" }
+            credits_used:
+              type: integer
+              description: Always 0. Listing runs is free.
+              example: 0
+            credits_remaining: { type: integer }
 
     SmartBrowseRunSuccess:
       allOf:
@@ -613,14 +2263,12 @@ components:
         effective_cap:
           type: integer
           description: |
-            Page ceiling actually applied to this run — `min(plan
-            pages/run, balance / cost_per_page)`. May be lower than the
-            plan cap when the caller's balance was thin at dispatch.
+            Page ceiling applied after plan, saved recipe, sample and
+            available credit limits, including other reservations.
         clamped_by_credits:
           type: boolean
           description: |
-            True when `effective_cap < plan.pages_per_run_cap` at dispatch
-            — i.e. credits, not the plan, was the binding constraint.
+            True when the available credits lowered this run's ceiling.
         created_at: { type: string, format: date-time }
         completed_at:
           type: string
@@ -645,6 +2293,9 @@ components:
         cost_per_page:
           type: integer
           description: Credit cost per extracted page.
+        available_pages:
+          type: integer
+          description: Current per-run page budget after credit reservations. Dispatch checks again.
         schedules_count:
           type: integer
           description: Number of enabled recurring schedules on this account.
@@ -669,6 +2320,598 @@ components:
               type: integer
               description: Always 0 — polling usage is free.
               example: 0
+            credits_remaining: { type: integer }
+
+    # ---- /browse: sessions -------------------------------------------------
+    BrowseProfileBinding:
+      type: object
+      required: [id]
+      description: Binds a persistent profile to the session.
+      properties:
+        id:
+          type: string
+          example: "bp_7hK2Qw9rX1mPzL0aVb3Ncg"
+        mode:
+          type: string
+          enum: [read_write, read_only]
+          default: read_write
+          description: |
+            `read_write` saves the browser's state back to the profile when the
+            session closes, and takes an exclusive lock for the session's life —
+            a second `read_write` session on the same profile gets `409
+            profile_in_use`.
+
+            `read_only` starts from the profile and leaves it untouched. Any
+            number of `read_only` sessions can share one profile at once, which
+            is how you fan out across a single sign-in.
+
+    BrowseDevice:
+      type: string
+      enum: [windows_11, windows_10, macos]
+      example: macos
+
+    BrowseSessionRequest:
+      type: object
+      description: All fields optional.
+      properties:
+        device:
+          allOf:
+            - $ref: "#/components/schemas/BrowseDevice"
+          description: |
+            Desktop device for the browser session. Omit it to use the bound
+            profile's device, or to let the session choose.
+
+            A profile keeps the device of the first session that sets one, so
+            its saved sign-ins are replayed on that device. A request for a
+            different device returns `409` in either profile mode. When you
+            name a device, the browser starts on it: if it cannot, the request
+            returns `502` and can be retried.
+        idle_timeout_min:
+          type: integer
+          description: |
+            Minutes of no CDP activity before the session counts as idle.
+            Defaults to 5. Only applies while `idle_close` is enabled.
+          default: 5
+          example: 5
+        max_duration_min:
+          type: integer
+          description: Hard ceiling on session length, capped by your plan's maximum.
+          example: 30
+        idle_close:
+          type: boolean
+          description: |
+            When `true` (the default), an idle session closes itself after
+            `idle_timeout_min` so an abandoned session stops billing. Set it to
+            `false` to keep the browser open — and billed — until you close it or a
+            limit is reached.
+          default: true
+          example: true
+        downloads:
+          type: boolean
+          default: false
+          description: Capture up to 32 downloads per session. Limits are 10 MiB per file, 64 MiB per session, and 256 MiB retained per account. Use the downloads endpoints to retrieve files for 24 hours after completion.
+        record:
+          type: boolean
+          default: false
+          description: Save the active tab's pixels for replay. Recordings are available for seven days from session creation.
+        keep_alive_seconds:
+          type: integer
+          minimum: 0
+          maximum: 600
+          default: 0
+          description: |
+            Keep the browser running for up to this many seconds after your
+            client disconnects, so you can reconnect to the same browser — same
+            pages, same cookies — with a fresh URL from
+            `POST /browse/sessions/{id}/connect`.
+
+            The session keeps running and is billed until you close it, the
+            keep-alive runs out, or a limit is reached, so `DELETE` the session
+            when you are done. With the default of `0`, disconnecting ends the
+            session.
+          example: 120
+        profile:
+          $ref: "#/components/schemas/BrowseProfileBinding"
+
+    BrowseSessionCreatedData:
+      type: object
+      required: [session_id, status, wss_url, expires_at, rate]
+      properties:
+        downloads:
+          type: boolean
+          description: True when this session has download capture enabled.
+        session_id: { type: string, example: "bs_9fK2Qw7rX1mPzL0aVb3Ncg" }
+        device:
+          allOf:
+            - $ref: "#/components/schemas/BrowseDevice"
+          description: Desktop device applied to the session, when available.
+        status:
+          type: string
+          example: ready
+          description: |
+            `ready` means the browser is waiting for a connection.
+            See HTTP 200 for a replay without a connect URL.
+        wss_url:
+          type: string
+          format: uri
+          description: |
+            The CDP endpoint to connect to. Embeds a single-use, short-lived
+            connect token shown only once — connect promptly and treat the URL
+            as a secret. Exactly one active CDP connection is allowed per
+            session.
+          example: "wss://cdp.webscrape.ai/s/bs_9fK2Qw7rX1mPzL0aVb3Ncg?token=eyJhbGciOiJIUzI1NiJ9..."
+        connect_snippet:
+          type: string
+          description: |
+            A ready-to-run Playwright script for this session (an ES module;
+            save it as a .mjs file). It connects, opens a page in the session's
+            browser context, and disconnects when it is done. Its closing
+            comment says how to end this particular session.
+        expires_at:
+          type: string
+          format: date-time
+          description: When the connect window closes.
+        max_duration_min: { type: integer, example: 30 }
+        rate:
+          type: number
+          description: Credits charged per minute. Bandwidth is billed separately.
+          example: 0.4
+        keep_alive_seconds:
+          type: integer
+          description: |
+            The keep-alive this session has, in seconds; `0` when it has none
+            and ends when your client disconnects. Read it from here rather
+            than assuming the value you sent.
+          example: 0
+
+    BrowseSessionConnectData:
+      type: object
+      required: [session_id, status, wss_url, expires_at]
+      properties:
+        session_id: { type: string, example: "bs_9fK2Qw7rX1mPzL0aVb3Ncg" }
+        status: { type: string, example: ready }
+        wss_url:
+          type: string
+          format: uri
+          description: |
+            A new CDP endpoint for the same browser. Embeds a single-use,
+            short-lived connect token — connect promptly and treat the URL as a
+            secret.
+          example: "wss://cdp.webscrape.ai/s/bs_9fK2Qw7rX1mPzL0aVb3Ncg?token=eyJhbGciOiJIUzI1NiJ9..."
+        connect_snippet:
+          type: string
+          description: |
+            A ready-to-run Playwright script for this URL. Its closing comment
+            says how to end this particular session.
+        expires_at:
+          type: string
+          format: date-time
+          description: When this connect URL stops working.
+
+    BrowseSessionConnectSuccess:
+      allOf:
+        - $ref: "#/components/schemas/EnvelopeBase"
+        - type: object
+          required: [data, credits_used, credits_remaining]
+          properties:
+            status: { type: string, enum: [completed] }
+            data: { $ref: "#/components/schemas/BrowseSessionConnectData" }
+            credits_used: { type: integer, example: 0 }
+            credits_remaining: { type: integer }
+
+    BrowseSessionCreated:
+      allOf:
+        - $ref: "#/components/schemas/EnvelopeBase"
+        - type: object
+          required: [data, credits_used, credits_remaining]
+          properties:
+            status: { type: string, enum: [completed] }
+            data: { $ref: "#/components/schemas/BrowseSessionCreatedData" }
+            credits_used:
+              type: integer
+              description: Always 0 — time and bandwidth are billed against the running session.
+              example: 0
+            credits_remaining: { type: integer }
+
+    BrowseSessionStatus:
+      type: string
+      enum: [pending, active, closing, completed, failed, expired]
+      description: |
+        `pending` provisioning · `active` ready or running · `closing` tearing
+        down · `completed` ended and settled · `failed` could not provision or
+        ended abnormally · `expired` created but never connected, then reaped.
+
+    BrowseSessionSummary:
+      type: object
+      required: [session_id, status, created_at]
+      properties:
+        recording:
+          type: object
+          required: [state]
+          properties:
+            state: {type: string, enum: [none, recording, ready, truncated, failed]}
+        session_id: { type: string, example: "bs_9fK2Qw7rX1mPzL0aVb3Ncg" }
+        status: { $ref: "#/components/schemas/BrowseSessionStatus" }
+        credits_used:
+          type: integer
+          description: Whole credits charged so far, rounded.
+        cost_credits:
+          type: number
+          description: Exact cost so far, including fractions of a credit.
+          example: 3.4
+        bytes_egressed: { type: integer, example: 5242880 }
+        billable_duration_ms: { type: integer, example: 78000 }
+        effective_max_minutes:
+          type: integer
+          description: Maximum length after applying plan and balance limits.
+        exit_ip:
+          type: string
+          description: The IP the browser presents to the sites it visits.
+          example: "203.0.113.44"
+        end_reason: { type: string, example: client_close }
+        profile_mode:
+          type: string
+          enum: [read_write, read_only]
+          description: |
+            How the session used its persistent profile. Absent when the session
+            ran without one.
+          example: read_write
+        profile_name:
+          type: string
+          description: |
+            Name of the profile the session ran on. Absent when the session ran
+            without a profile, or when the profile has since been permanently removed
+            (`profile_mode` is still present in that case).
+          example: shopify-login
+        started_at:
+          type: string
+          format: date-time
+          description: |
+            When the browser was provisioned and the one-minute minimum prepaid.
+            See `connected_at` for the start of metered time.
+        connected_at:
+          type: string
+          format: date-time
+          description: |
+            When your client first attached over CDP. The per-minute clock runs from
+            here, so this is the timestamp `billable_duration_ms` is measured against.
+            Absent until your client connects.
+        completed_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+
+    BrowseSessionListSuccess:
+      allOf:
+        - $ref: "#/components/schemas/EnvelopeBase"
+        - type: object
+          required: [data, credits_used, credits_remaining]
+          properties:
+            status: { type: string, enum: [completed] }
+            data:
+              type: array
+              items: { $ref: "#/components/schemas/BrowseSessionSummary" }
+            credits_used: { type: integer, example: 0 }
+            credits_remaining: { type: integer }
+
+    BrowseSessionDetailData:
+      allOf:
+        - $ref: "#/components/schemas/BrowseSessionSummary"
+        - type: object
+          properties:
+            recording:
+              type: object
+              required: [state, duration_ms, size_bytes, expires_at]
+              properties:
+                state: {type: string, enum: [none, recording, ready, truncated, failed]}
+                duration_ms: {type: integer, format: int64}
+                size_bytes: {type: integer, format: int64}
+                expires_at: {type: [string, "null"], format: date-time, description: Recording expiry. Null when state is none.}
+            device:
+              allOf:
+                - $ref: "#/components/schemas/BrowseDevice"
+              description: Desktop device applied to the session, when available.
+            time_cost_credits:
+              type: number
+              description: The share of the cost that is session time.
+              example: 0.4
+            bandwidth_cost_credits:
+              type: number
+              description: The share of the cost that is bandwidth overage.
+              example: 3.0
+            rate:
+              type: number
+              description: Credits charged per minute.
+              example: 0.4
+
+    BrowseSessionDetailSuccess:
+      allOf:
+        - $ref: "#/components/schemas/EnvelopeBase"
+        - type: object
+          required: [data, credits_used, credits_remaining]
+          properties:
+            status: { type: string, enum: [completed] }
+            data: { $ref: "#/components/schemas/BrowseSessionDetailData" }
+            credits_used: { type: integer, example: 0 }
+            credits_remaining: { type: integer }
+
+    BrowseSessionClosedSuccess:
+      allOf:
+        - $ref: "#/components/schemas/EnvelopeBase"
+        - type: object
+          required: [data, credits_used, credits_remaining]
+          properties:
+            status: { type: string, enum: [completed] }
+            data:
+              type: object
+              required: [session_id, status]
+              properties:
+                session_id: { type: string, example: "bs_9fK2Qw7rX1mPzL0aVb3Ncg" }
+                status: { type: string, example: closing }
+            credits_used: { type: integer, example: 0 }
+            credits_remaining: { type: integer }
+
+    BrowseUsageData:
+      type: object
+      required: [browse_allowed, browse_max_concurrent, active_sessions, spendable_credits]
+      properties:
+        browse_allowed:
+          type: boolean
+          description: Whether your plan includes Browse.
+        browse_max_concurrent:
+          type: integer
+          description: Maximum sessions you can run at once.
+          example: 3
+        browse_max_session_minutes: { type: integer, example: 120 }
+        browse_gb_included:
+          type: integer
+          description: Bandwidth allowance included per billing cycle, in GB.
+          example: 2
+        browse_max_profiles:
+          type: integer
+          description: Maximum profiles you can keep.
+          example: 10
+        active_sessions: { type: integer, example: 1 }
+        gb_used_cycle_bytes:
+          type: integer
+          description: Bandwidth used this cycle, in bytes.
+          example: 734003200
+        spendable_credits: { type: integer, example: 4977 }
+        credits_per_minute: { type: number, example: 0.4 }
+        bytes_per_gb:
+          type: integer
+          description: |
+            Bytes in one billed GB. Divide `gb_used_cycle_bytes` by this to render
+            usage against `browse_gb_included` in the same unit the meter charges in.
+            Decimal GB.
+          example: 1000000000
+
+    BrowseUsageSuccess:
+      allOf:
+        - $ref: "#/components/schemas/EnvelopeBase"
+        - type: object
+          required: [data, credits_used, credits_remaining]
+          properties:
+            status: { type: string, enum: [completed] }
+            data: { $ref: "#/components/schemas/BrowseUsageData" }
+            credits_used:
+              type: integer
+              description: Always 0 — polling usage is free.
+              example: 0
+            credits_remaining: { type: integer }
+
+    # ---- /browse: profiles -------------------------------------------------
+    BrowseProfileRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 100
+          description: Unique among your live profiles. Deleting one frees its name.
+          example: "acme-store"
+
+    BrowseProfileWarning:
+      type: string
+      description: |
+        Why a capture may not hold what you expected. A warning never stops the
+        profile working.
+
+        `profile_context_mismatch` — the state was created in a browser context
+        the profile does not follow, most often after a `browser.newContext()`
+        call. Use the context the session gives you, `browser.contexts()[0]`.
+
+        `profile_ambiguous_contexts` — two browser contexts held different state
+        for the same site, so there was no single state to save. Keep the
+        session to one context.
+
+        `profile_restore_failed` — the stored state could not be loaded into the
+        browser, so the session ran signed out and saved nothing. The stored
+        state is untouched. Retry the run.
+      enum:
+        - profile_context_mismatch
+        - profile_ambiguous_contexts
+        - profile_restore_failed
+
+    BrowseProfileLastCapture:
+      type: object
+      required: [outcome, at]
+      description: |
+        What happened the last time a session used this profile, whether or not
+        it produced a generation. `null` until one has.
+
+        Always describes the most recent attempt, so a clean save replaces
+        whatever the previous one reported. Distinct from the sibling
+        `capture_warning`, which belongs to the version currently stored.
+      properties:
+        outcome:
+          type: string
+          enum: [saved, empty, failed]
+          description: |
+            `saved` appended a generation. `empty` found nothing to save.
+            `failed` saved nothing and `warning` says why. A profile is never
+            overwritten with nothing, so the previous version stands in both
+            non-saving cases.
+        warning:
+          oneOf:
+            - $ref: "#/components/schemas/BrowseProfileWarning"
+            - type: "null"
+        at: { type: string, format: date-time }
+
+    BrowseProfileSummary:
+      type: object
+      required: [profile_id, name, generation, created_at]
+      properties:
+        profile_id: { type: string, example: "bp_7hK2Qw9rX1mPzL0aVb3Ncg" }
+        name: { type: string, example: "acme-store" }
+        generation:
+          type: integer
+          description: The saved state the profile points at. `0` means nothing saved yet.
+          example: 4
+        size_bytes:
+          type: integer
+          description: Size of the current saved state.
+          example: 18244
+        origin_count:
+          type: integer
+          description: How many sites the saved state covers.
+          example: 2
+        in_use:
+          type: boolean
+          description: Whether a `read_write` session holds the profile right now.
+        capture_warning:
+          oneOf:
+            - $ref: "#/components/schemas/BrowseProfileWarning"
+            - type: "null"
+          description: A warning attached to the version currently stored.
+        last_capture:
+          oneOf:
+            - $ref: "#/components/schemas/BrowseProfileLastCapture"
+            - type: "null"
+        last_used_at:
+          oneOf:
+            - { type: string, format: date-time }
+            - type: "null"
+        created_at: { type: string, format: date-time }
+
+    BrowseProfileCreated:
+      allOf:
+        - $ref: "#/components/schemas/EnvelopeBase"
+        - type: object
+          required: [data, credits_used, credits_remaining]
+          properties:
+            status: { type: string, enum: [completed] }
+            data: { $ref: "#/components/schemas/BrowseProfileSummary" }
+            credits_used:
+              type: integer
+              description: Always 0 — storing a profile is free.
+              example: 0
+            credits_remaining: { type: integer }
+
+    BrowseProfileListSuccess:
+      allOf:
+        - $ref: "#/components/schemas/EnvelopeBase"
+        - type: object
+          required: [data, credits_used, credits_remaining]
+          properties:
+            status: { type: string, enum: [completed] }
+            data:
+              type: object
+              required: [profiles]
+              properties:
+                profiles:
+                  type: array
+                  items: { $ref: "#/components/schemas/BrowseProfileSummary" }
+            credits_used: { type: integer, example: 0 }
+            credits_remaining: { type: integer }
+
+    BrowseProfileVersion:
+      type: object
+      required: [generation, created_at]
+      properties:
+        generation: { type: integer, example: 4 }
+        size_bytes: { type: integer, example: 18244 }
+        origin_count: { type: integer, example: 2 }
+        capture_warning:
+          oneOf:
+            - $ref: "#/components/schemas/BrowseProfileWarning"
+            - type: "null"
+        created_at: { type: string, format: date-time }
+
+    BrowseProfileDetailData:
+      allOf:
+        - $ref: "#/components/schemas/BrowseProfileSummary"
+        - type: object
+          properties:
+            active_sessions:
+              type: integer
+              description: Sessions currently bound to this profile, in either mode.
+            versions:
+              type: array
+              description: Retained generations, newest first.
+              items: { $ref: "#/components/schemas/BrowseProfileVersion" }
+            versions_retained:
+              type: integer
+              description: How many generations are kept before pruning.
+              example: 5
+            max_profile_bytes:
+              type: integer
+              description: Maximum saved state per profile, in bytes.
+              example: 10485760
+
+    BrowseProfileDetailSuccess:
+      allOf:
+        - $ref: "#/components/schemas/EnvelopeBase"
+        - type: object
+          required: [data, credits_used, credits_remaining]
+          properties:
+            status: { type: string, enum: [completed] }
+            data: { $ref: "#/components/schemas/BrowseProfileDetailData" }
+            credits_used: { type: integer, example: 0 }
+            credits_remaining: { type: integer }
+
+    BrowseProfileRollbackRequest:
+      type: object
+      required: [generation]
+      properties:
+        generation:
+          type: integer
+          minimum: 1
+          description: A retained generation to restore.
+          example: 3
+
+    BrowseProfileRollbackSuccess:
+      allOf:
+        - $ref: "#/components/schemas/EnvelopeBase"
+        - type: object
+          required: [data, credits_used, credits_remaining]
+          properties:
+            status: { type: string, enum: [completed] }
+            data:
+              type: object
+              required: [profile_id, generation, restored_from]
+              properties:
+                profile_id: { type: string, example: "bp_7hK2Qw9rX1mPzL0aVb3Ncg" }
+                generation:
+                  type: integer
+                  description: The NEW generation the restored state was appended as.
+                  example: 5
+                restored_from: { type: integer, example: 3 }
+            credits_used: { type: integer, example: 0 }
+            credits_remaining: { type: integer }
+
+    BrowseProfileDeletedSuccess:
+      allOf:
+        - $ref: "#/components/schemas/EnvelopeBase"
+        - type: object
+          required: [data, credits_used, credits_remaining]
+          properties:
+            status: { type: string, enum: [completed] }
+            data:
+              type: object
+              required: [profile_id, deleted]
+              properties:
+                profile_id: { type: string, example: "bp_7hK2Qw9rX1mPzL0aVb3Ncg" }
+                deleted: { type: boolean, enum: [true] }
+            credits_used: { type: integer, example: 0 }
             credits_remaining: { type: integer }
 
   # ---- reusable error responses ------------------------------------------
@@ -833,6 +3076,33 @@ components:
                     window: "30d"
                     reason: sb_runs_per_month
                 request_id: "req_aB3xY9Kp"
+
+    ProfileInUse:
+      description: |
+        A `read_write` session is holding the profile. Start the session as
+        `read_only` to run alongside it, or close it before deleting or
+        rolling back.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/EnvelopeError" }
+          example:
+            status: error
+            error:
+              code: profile_in_use
+              message: "another session is currently writing to this profile — use mode \"read_only\" to run alongside it"
+            request_id: "req_aB3xY9Kp"
+
+    BrowseBusy:
+      description: Cloud-browser capacity is temporarily full. Retry shortly.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/EnvelopeError" }
+          example:
+            status: error
+            error:
+              code: browse_busy
+              message: "cloud browser capacity is temporarily full — retry shortly"
+            request_id: "req_aB3xY9Kp"
 
     InternalError:
       description: Internal server error. Safe to retry with backoff.

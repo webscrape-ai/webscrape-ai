@@ -49,6 +49,7 @@ type SmartBrowseAPI struct {
 
 // SmartBrowseDispatchData is the data payload of a dispatch (queued) response.
 type SmartBrowseDispatchData struct {
+	Trigger   *string   `json:"trigger"`
 	RunID     string    `json:"run_id"`
 	RecipeID  string    `json:"recipe_id"`
 	RunStatus RunStatus `json:"run_status"`
@@ -66,24 +67,36 @@ type SmartBrowseRunDispatch struct {
 
 // SmartBrowseRunPage is one extracted page's items in a completed run result.
 type SmartBrowseRunPage struct {
+	URL   string           `json:"url"`
 	Items []map[string]any `json:"items"`
 }
 
 // SmartBrowseRunResult is present once a run has completed.
 type SmartBrowseRunResult struct {
-	Pages    []SmartBrowseRunPage `json:"pages"`
-	Mode     string               `json:"mode"`
-	Drift    float64              `json:"drift"`
-	Warnings []string             `json:"warnings"`
+	Enrichment map[string]any       `json:"enrichment"`
+	Pages      []SmartBrowseRunPage `json:"pages"`
+	Mode       string               `json:"mode"`
+	Drift      float64              `json:"drift"`
+	Warnings   []string             `json:"warnings"`
 }
 
 // SmartBrowseRun is the state of a SmartBrowse run.
 type SmartBrowseRun struct {
-	ID             string    `json:"id"`
-	RecipeID       string    `json:"recipe_id"`
-	RunStatus      RunStatus `json:"run_status"`
-	PagesExtracted int       `json:"pages_extracted"`
-	ItemsExtracted int       `json:"items_extracted"`
+	Coverage         *string           `json:"coverage"`
+	ReviewNeeded     *bool             `json:"review_needed"`
+	StopReason       *string           `json:"stop_reason"`
+	StoppedAtPage    *int              `json:"stopped_at_page"`
+	EffectiveCap     *int              `json:"effective_cap"`
+	ClampedByCredits *bool             `json:"clamped_by_credits"`
+	Trigger          *string           `json:"trigger"`
+	APIKeyID         *int64            `json:"api_key_id"`
+	ScheduleID       *string           `json:"schedule_id"`
+	Inputs           map[string]string `json:"inputs"`
+	ID               string            `json:"id"`
+	RecipeID         string            `json:"recipe_id"`
+	RunStatus        RunStatus         `json:"run_status"`
+	PagesExtracted   int               `json:"pages_extracted"`
+	ItemsExtracted   int               `json:"items_extracted"`
 	// CreditsUsed is the run's accrued credit spend (distinct from the
 	// envelope's credits_used, which is always 0 for polling).
 	CreditsUsed int `json:"credits_used"`
@@ -92,7 +105,7 @@ type SmartBrowseRun struct {
 	CompletedAt *string `json:"completed_at"`
 	// Error is set only on failed/cancelled runs.
 	Error string `json:"error"`
-	// Result is present only once RunStatus is completed.
+	// Result can include diagnostics for a failed run.
 	Result    *SmartBrowseRunResult `json:"result"`
 	CreatedAt string                `json:"created_at"`
 }
@@ -121,6 +134,7 @@ type SmartBrowseLastRun struct {
 
 // SmartBrowseUsage is the data payload of a usage response.
 type SmartBrowseUsage struct {
+	AvailablePages   *int                `json:"available_pages"`
 	RunsUsed30d      int                 `json:"runs_used_30d"`
 	RunsPerMonthCap  int                 `json:"runs_per_month_cap"`
 	PagesPerRunCap   int                 `json:"pages_per_run_cap"`
@@ -159,8 +173,7 @@ func WithPollInterval(d time.Duration) WaitOption {
 	}
 }
 
-// WithWaitTimeout sets the overall wait deadline (default 900s, matching the
-// 15-minute hard run cap).
+// WithWaitTimeout sets the overall wait deadline (default 900s).
 func WithWaitTimeout(d time.Duration) WaitOption {
 	return func(w *waitConfig) {
 		if d > 0 {
@@ -170,13 +183,28 @@ func WithWaitTimeout(d time.Duration) WaitOption {
 }
 
 // Run dispatches a recipe replay. It returns immediately with a run id to poll.
-// The endpoint takes no request body. Cost: 2 credits per page, billed on
-// completion. Endpoint errors include not_found (recipe missing/not owned),
+// Uses the saved recipe inputs.
+// Endpoint errors include not_found (recipe missing/not owned),
 // insufficient_credits, and rate_limited (reason "sb_runs_per_month").
 func (s *SmartBrowseAPI) Run(ctx context.Context, recipeID string) (*SmartBrowseRunDispatch, error) {
+	return s.RunWithInputs(ctx, recipeID, nil)
+}
+
+// RunWithInputs overrides named steps for one replay. Empty input uses the saved defaults.
+func (s *SmartBrowseAPI) RunWithInputs(ctx context.Context, recipeID string, inputs map[string]string) (*SmartBrowseRunDispatch, error) {
+	if !resourceID.MatchString(recipeID) {
+		return nil, fmt.Errorf("webscrape: invalid recipe ID")
+	}
+	var body any
+	if len(inputs) > 0 {
+		body = map[string]any{"inputs": inputs}
+	}
 	var data SmartBrowseDispatchData
 	path := "/smartbrowse/recipes/" + recipeID + "/run"
-	meta, err := s.client.call(ctx, http.MethodPost, path, nil, &data)
+	// A replay can start paid work even when the response is lost.
+	client := *s.client
+	client.maxRetries = 0
+	meta, err := client.call(ctx, http.MethodPost, path, body, &data)
 	if err != nil {
 		return nil, err
 	}
@@ -185,6 +213,9 @@ func (s *SmartBrowseAPI) Run(ctx context.Context, recipeID string) (*SmartBrowse
 
 // GetRun polls a run's current state. Polling is free.
 func (s *SmartBrowseAPI) GetRun(ctx context.Context, runID string) (*SmartBrowseRunResponse, error) {
+	if !resourceID.MatchString(runID) {
+		return nil, fmt.Errorf("webscrape: invalid run ID")
+	}
 	var data SmartBrowseRun
 	path := "/smartbrowse/runs/" + runID
 	meta, err := s.client.call(ctx, http.MethodGet, path, nil, &data)

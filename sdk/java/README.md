@@ -1,7 +1,6 @@
 # webscrape.ai Java SDK
 
-Official Java client for the [webscrape.ai](https://webscrape.ai) API. Covers the public
-API-key surface: `/scrape`, `/smartscraper`, and SmartBrowse recipe replay.
+Official Java client for the [webscrape.ai](https://webscrape.ai) API. Use typed extraction helpers or generated methods for all four products.
 
 - Java 11+, single runtime dependency (Jackson databind). HTTP via the JDK's `java.net.http.HttpClient`.
 - Synchronous and `...Async()` (`CompletableFuture`) methods.
@@ -27,6 +26,17 @@ Gradle:
 implementation "ai.webscrape:webscrape-sdk:0.1.0"
 ```
 
+## Current API
+
+Use `client.api().getBrowseUsage()` to check Browse limits for free.
+See [all generated methods](https://github.com/webscrape-ai/webscrape-ai/blob/main/sdk/API.md)
+for recipe lists, sessions, profiles and file downloads. Generated calls make one attempt.
+Use a source checkout for changes ahead of the latest package release.
+
+For named SmartBrowse inputs, use `client.smartBrowse().run(recipeId, Map.of("query", "lamp"))`.
+Each dispatch can start a paid run. Check history after an uncertain response.
+Automatic retries apply to typed extraction and read calls only.
+
 ## Authentication
 
 Generate a key in the [dashboard](https://webscrape.ai/app/api-keys) (format
@@ -50,7 +60,7 @@ import ai.webscrape.sdk.*;
 
 WebscrapeResponse<ScrapeData> resp = client.scrape(
         ScrapeRequest.builder("https://example.com")
-                .clean(true)          // HTML -> cleaned markdown
+                .clean(true)          // HTML -> cleaned HTML
                 .extractLinks(true)
                 .build());
 

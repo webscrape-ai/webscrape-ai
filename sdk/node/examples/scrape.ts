@@ -1,5 +1,5 @@
 /**
- * Fetch a page as cleaned markdown.
+ * Fetch a page as cleaned HTML.
  *
  *   WEBSCRAPE_API_KEY=wsg_live_... npx tsx examples/scrape.ts
  */
@@ -14,7 +14,7 @@ async function main(): Promise<void> {
     extract_links: true,
   });
 
-  console.log("markdown:\n", res.data.html);
+  console.log("HTML:\n", res.data.html);
   console.log("links:", res.data.links?.length ?? 0);
   console.log(`credits used: ${res.credits_used}, remaining: ${res.credits_remaining}`);
   console.log("request id:", res.request_id);

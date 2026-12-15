@@ -504,3 +504,75 @@ async fn env_var_pickup_and_missing_key_error() {
     assert!(Client::from_env().is_ok());
     std::env::remove_var("WEBSCRAPE_API_KEY");
 }
+
+#[tokio::test]
+async fn saved_content_and_new_fields() {
+    let server = MockServer::start();
+    server.enqueue_json(
+        200,
+        r#"{"status":"completed","data":{"markdown":"Hello","warnings":[{"code":"future"}]}}"#,
+    );
+    let c = client(&server, 2);
+    let res = c
+        .scrape(
+            ScrapeRequest::default()
+                .html("<p>Hello</p>")
+                .format("markdown"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.data.markdown.as_deref(), Some("Hello"));
+    assert_eq!(res.data.warnings.unwrap()[0]["code"], "future");
+    assert!(server.last_request().json().get("website_url").is_none());
+    assert!(c
+        .scrape(ScrapeRequest::default().html("é".repeat(1048577)))
+        .await
+        .is_err());
+    assert_eq!(server.request_count(), 1);
+}
+
+#[tokio::test]
+async fn generated_session_and_binary() {
+    let server = MockServer::start();
+    server.enqueue_json(
+        201,
+        r#"{"status":"completed","data":{"session_id":"bs_1"}}"#,
+    );
+    server.enqueue_json(200, "BRM1");
+    let c = client(&server, 2);
+    let session = c
+        .api()
+        .create_browse_session(Some("key"), Some(serde_json::json!({"record":true})))
+        .await
+        .unwrap();
+    assert_eq!(session["data"]["session_id"], "bs_1");
+    assert_eq!(server.last_request().header("idempotency-key"), Some("key"));
+    let bytes = c
+        .api()
+        .fetch_browse_recording("bs_1", None, Some(0))
+        .await
+        .unwrap();
+    assert_eq!(bytes, b"BRM1");
+    assert_eq!(
+        server.last_request().path,
+        "/browse/sessions/bs_1/recording?segment=0"
+    );
+    assert!(c.api().get_browse_session("../profiles").await.is_err());
+}
+
+#[tokio::test]
+async fn dispatch_is_single_attempt() {
+    let server = MockServer::start();
+    server.enqueue_json(
+        502,
+        r#"{"status":"error","error":{"code":"service_unavailable"}}"#,
+    );
+    let inputs = std::collections::HashMap::from([("city".into(), "Rome".into())]);
+    assert!(client(&server, 2)
+        .smartbrowse()
+        .run_with_inputs("abc", &inputs)
+        .await
+        .is_err());
+    assert_eq!(server.request_count(), 1);
+    assert_eq!(server.last_request().json()["inputs"]["city"], "Rome");
+}

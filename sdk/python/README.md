@@ -18,6 +18,17 @@ billing-safe retries.
 pip install webscrape-ai
 ```
 
+## Current API
+
+Use `client.api.get_browse_usage()` to check Browse limits for free.
+See [all generated methods](https://github.com/webscrape-ai/webscrape-ai/blob/main/sdk/API.md)
+for recipe lists, sessions, profiles and file downloads. Generated calls make one attempt.
+Use a source checkout for changes ahead of the latest package release.
+
+For named SmartBrowse inputs, use `client.smartbrowse.run(recipe_id, inputs={"query": "lamp"})`.
+Each dispatch can start a paid run. Check history after an uncertain response.
+Automatic retries apply to typed extraction and read calls only.
+
 ## Authentication
 
 Every request sends your API key in the `X-API-Key` header. Provide it explicitly
@@ -42,7 +53,7 @@ from webscrape_ai import Client
 
 with Client() as client:
     resp = client.scrape(website_url="https://example.com", clean=True)
-    print(resp.data.html)            # cleaned markdown
+    print(resp.data.html)            # cleaned HTML
     print(resp.credits_used, resp.credits_remaining)
     print(resp.request_id)           # support-facing envelope id (req_...)
     print(resp.data.request_id)      # extraction id (distinct from the top-level request_id)

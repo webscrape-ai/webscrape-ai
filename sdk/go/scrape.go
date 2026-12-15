@@ -7,19 +7,19 @@ import (
 	"net/http"
 )
 
-// ScrapeRequest is the body for [Client.Scrape]. Only WebsiteURL is required;
-// every other field is optional and, when left at its zero value (nil pointer /
-// empty slice / empty string), is omitted from the JSON body entirely so that
-// "unset" is never sent as a default value. Use [Bool] and [Int] to set the
-// tri-state fields.
+// ScrapeRequest accepts a URL or supplied HTML or Markdown.
 type ScrapeRequest struct {
-	// WebsiteURL is the URL to fetch. Required.
-	WebsiteURL string `json:"website_url"`
-	// Clean converts HTML to cleaned markdown. Default false.
+	WebsiteURL string           `json:"website_url,omitempty"`
+	HTML       string           `json:"html,omitempty"`
+	Markdown   string           `json:"markdown,omitempty"`
+	WaitFor    map[string]any   `json:"wait_for,omitempty"`
+	Actions    []map[string]any `json:"actions,omitempty"`
+	Scroll     map[string]any   `json:"scroll,omitempty"`
+	Screenshot any              `json:"screenshot,omitempty"`
+	Format     string           `json:"format,omitempty"`
+	Formats    []string         `json:"formats,omitempty"`
+	// Clean converts HTML to cleaned HTML. Default false.
 	Clean *bool `json:"clean,omitempty"`
-	// ParseMode selects the cleaner mode when Clean is set: "accurate"
-	// (default) or "speed".
-	ParseMode string `json:"parse_mode,omitempty"`
 	// TagTruncate replaces inline images with their alt text when Clean is
 	// set. Server default true; set Bool(false) to keep image tags.
 	TagTruncate *bool `json:"tag_truncate,omitempty"`
@@ -35,7 +35,7 @@ type ScrapeRequest struct {
 	// MaxAge opts into the URL cache: omitted fetches fresh; a value > 0
 	// accepts cache entries fresher than that many seconds. Use Int to set.
 	MaxAge *int `json:"max_age,omitempty"`
-	// Stealth uses browser-based fetching. +2 credits. Default false.
+	// Stealth uses browser-based fetching. Default false.
 	Stealth *bool `json:"stealth,omitempty"`
 }
 
@@ -48,9 +48,18 @@ type LinkInfo struct {
 // PageMetadata carries HTML page metadata. Every field is nullable; the whole
 // object is null for PDFs.
 type PageMetadata struct {
-	Title       *string `json:"title"`
-	Description *string `json:"description"`
-	Language    *string `json:"language"`
+	Canonical     *string  `json:"canonical"`
+	Author        *string  `json:"author"`
+	Keywords      []string `json:"keywords"`
+	SiteName      *string  `json:"site_name"`
+	Image         *string  `json:"image"`
+	Type          *string  `json:"type"`
+	PublishedTime *string  `json:"published_time"`
+	ModifiedTime  *string  `json:"modified_time"`
+	Favicon       *string  `json:"favicon"`
+	Title         *string  `json:"title"`
+	Description   *string  `json:"description"`
+	Language      *string  `json:"language"`
 }
 
 // Pagination holds discovered next/prev page URLs.
@@ -70,12 +79,18 @@ type StructuredData struct {
 // ScrapeData is the data payload of a scrape response. All fields are
 // optional/nullable; absent fields are returned as explicit nulls.
 type ScrapeData struct {
+	Source     map[string]any   `json:"source"`
+	Warnings   []map[string]any `json:"warnings"`
+	Screenshot map[string]any   `json:"screenshot"`
+	Markdown   *string          `json:"markdown"`
+	RawHTML    *string          `json:"raw_html"`
+	Images     []map[string]any `json:"images"`
 	// RequestID is the extraction id (a UUID), distinct from the top-level
 	// envelope request id ([ScrapeResponse.RequestID]).
 	RequestID string `json:"request_id"`
-	// HTML is the raw HTML, or cleaned markdown when Clean was set (or for PDFs).
+	// HTML is the raw HTML, or cleaned HTML when Clean was set (or for PDFs).
 	HTML *string `json:"html"`
-	// ContentType is "html" or "pdf".
+	// ContentType identifies HTML, Markdown or PDF content.
 	ContentType string `json:"content_type"`
 	// Cleaned is true when the cleaner pass actually ran.
 	Cleaned bool `json:"cleaned"`
@@ -99,11 +114,13 @@ type ScrapeResponse struct {
 	RequestID        string
 }
 
-// Scrape fetches a URL as HTML, cleaned markdown, or links. Cost: 1 credit
-// (+2 with Stealth).
+// Scrape fetches a page as HTML, Markdown, links, images or a screenshot.
 func (c *Client) Scrape(ctx context.Context, req *ScrapeRequest) (*ScrapeResponse, error) {
 	if req == nil {
 		return nil, errors.New("webscrape: nil ScrapeRequest")
+	}
+	if err := validateSource(req.WebsiteURL, req.HTML, req.Markdown); err != nil {
+		return nil, err
 	}
 	var data ScrapeData
 	meta, err := c.call(ctx, http.MethodPost, "/scrape", req, &data)
@@ -116,4 +133,17 @@ func (c *Client) Scrape(ctx context.Context, req *ScrapeRequest) (*ScrapeRespons
 		CreditsRemaining: meta.creditsRemaining,
 		RequestID:        meta.requestID,
 	}, nil
+}
+
+func validateSource(url, html, markdown string) error {
+	if html != "" && markdown != "" {
+		return errors.New("webscrape: supply only one of html and markdown")
+	}
+	if url == "" && html == "" && markdown == "" {
+		return errors.New("webscrape: supply website_url, html or markdown")
+	}
+	if len(html) > 2097152 || len(markdown) > 2097152 {
+		return errors.New("webscrape: supplied content exceeds 2 MiB")
+	}
+	return nil
 }

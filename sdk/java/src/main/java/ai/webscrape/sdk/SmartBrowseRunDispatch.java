@@ -7,6 +7,14 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public final class SmartBrowseRunDispatch {
 
+    @JsonProperty("trigger")
+    private String trigger;
+
+    public String getTrigger() {
+        return trigger;
+    }
+
+
     @JsonProperty("run_id")
     private String runId;
 
@@ -31,7 +39,7 @@ public final class SmartBrowseRunDispatch {
         return recipeId;
     }
 
-    /** Always {@link RunStatus#RUNNING} on dispatch. */
+    /** Queued or running on dispatch. */
     public RunStatus getRunStatus() {
         return runStatus;
     }

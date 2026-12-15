@@ -1,4 +1,4 @@
-//! Fetch a URL as cleaned markdown with outbound links.
+//! Fetch a URL as cleaned HTML with outbound links.
 //!
 //! Run with: `WEBSCRAPE_API_KEY=wsg_live_... cargo run --example scrape`
 
@@ -27,7 +27,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if let Some(html) = resp.data.html.as_deref() {
         let preview: String = html.chars().take(500).collect();
-        println!("--- markdown (first 500 chars) ---\n{preview}");
+        println!("--- HTML (first 500 chars) ---\n{preview}");
     }
 
     if let Some(links) = resp.data.links {

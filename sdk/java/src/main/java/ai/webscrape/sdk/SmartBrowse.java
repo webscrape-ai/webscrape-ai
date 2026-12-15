@@ -1,6 +1,7 @@
 package ai.webscrape.sdk;
 
 import java.time.Duration;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
@@ -23,14 +24,25 @@ public final class SmartBrowse {
 
     // ------------------------------------------------------------------- dispatch
 
-    /** Dispatch a run (HTTP 202). Costs 2 credits/page, billed on completion. No request body. */
+    /** Dispatch a run (HTTP 202). Billed on completion. No request body. */
     public WebscrapeResponse<SmartBrowseRunDispatch> run(String recipeId) {
         return WebscrapeClient.await(runAsync(recipeId));
     }
 
     public CompletableFuture<WebscrapeResponse<SmartBrowseRunDispatch>> runAsync(String recipeId) {
-        String path = "/smartbrowse/recipes/" + recipeId + "/run";
-        return client.sendAsync(client.postEmpty(path), SmartBrowseRunDispatch.class);
+        return runAsync(recipeId, null);
+    }
+
+    public WebscrapeResponse<SmartBrowseRunDispatch> run(String recipeId, Map<String, String> inputs) {
+        return WebscrapeClient.await(runAsync(recipeId, inputs));
+    }
+
+    public CompletableFuture<WebscrapeResponse<SmartBrowseRunDispatch>> runAsync(
+            String recipeId, Map<String, String> inputs) {
+        String path = "/smartbrowse/recipes/" + Api.resourceId(recipeId) + "/run";
+        return client.sendOnce(inputs == null || inputs.isEmpty()
+                ? client.postEmpty(path)
+                : client.postJson(path, Json.write(Map.of("inputs", inputs))), SmartBrowseRunDispatch.class);
     }
 
     // ------------------------------------------------------------------- poll
@@ -41,7 +53,7 @@ public final class SmartBrowse {
     }
 
     public CompletableFuture<WebscrapeResponse<SmartBrowseRun>> getRunAsync(String runId) {
-        return client.sendAsync(client.get("/smartbrowse/runs/" + runId), SmartBrowseRun.class);
+        return client.sendAsync(client.get("/smartbrowse/runs/" + Api.resourceId(runId)), SmartBrowseRun.class);
     }
 
     // ------------------------------------------------------------------- usage

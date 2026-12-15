@@ -7,6 +7,14 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public final class SmartBrowseUsage {
 
+    @JsonProperty("available_pages")
+    private Integer availablePages;
+
+    public Integer getAvailablePages() {
+        return availablePages;
+    }
+
+
     @JsonProperty("runs_used_30d")
     private Integer runsUsed30d;
 
@@ -43,7 +51,7 @@ public final class SmartBrowseUsage {
         return pagesPerRunCap;
     }
 
-    /** Credit cost per extracted page (currently 2). */
+    /** Credit cost per extracted page. */
     public Integer getCostPerPage() {
         return costPerPage;
     }

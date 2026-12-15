@@ -3,6 +3,7 @@
  * namespace.
  */
 
+import { Api } from "./api";
 import { ConfigurationError, RunFailedError, WaitTimeoutError } from "./errors";
 import {
   DEFAULT_BASE_URL,
@@ -46,10 +47,14 @@ export interface WebscrapeOptions {
 }
 
 /** Options for the SmartBrowse wait helpers, on top of the per-call {@link RequestOptions}. */
-export interface WaitOptions extends RequestOptions {
+export interface DispatchOptions extends RequestOptions {
+  inputs?: Record<string, string>;
+}
+
+export interface WaitOptions extends DispatchOptions {
   /** Initial poll interval in ms (grows ×1.5, capped at 10s). Default 2000. */
   pollIntervalMs?: number;
-  /** Overall wait budget in ms. Default 900000 (the service's 15-minute run cap). */
+  /** Overall wait budget in ms. Default 900000. */
   timeoutMs?: number;
 }
 
@@ -61,6 +66,17 @@ function readEnvApiKey(): string | undefined {
     return proc?.env?.WEBSCRAPE_API_KEY;
   } catch {
     return undefined;
+  }
+}
+
+function validateSource(request: ScrapeRequest | SmartScraperRequest): void {
+  if (request.html !== undefined && request.markdown !== undefined) {
+    throw new TypeError("Choose HTML or Markdown");
+  }
+  const content = request.html ?? request.markdown;
+  if (content === undefined && !request.website_url) throw new TypeError("Supply a content source");
+  if (content !== undefined && new TextEncoder().encode(content).length > 2097152) {
+    throw new RangeError("Supplied content exceeds 2 MiB");
   }
 }
 
@@ -80,6 +96,7 @@ function normalizeBaseUrl(url: string): string {
 export class Webscrape {
   /** SmartBrowse recipe-run operations. */
   readonly smartbrowse: SmartBrowse;
+  readonly api: Api;
   private readonly config: HttpConfig;
 
   constructor(options: WebscrapeOptions = {}) {
@@ -111,11 +128,13 @@ export class Webscrape {
       fetchImpl,
       userAgent: USER_AGENT,
     };
+    this.api = new Api(this.config);
     this.smartbrowse = new SmartBrowse(this.config);
   }
 
-  /** Fetch a URL as HTML, cleaned markdown, or links. Costs 1 credit (+2 with `stealth`). */
+  /** Fetch a page as HTML, Markdown, links, images or a screenshot. */
   scrape(request: ScrapeRequest, options?: RequestOptions): Promise<ScrapeResponse> {
+    validateSource(request);
     return requestEnvelope<ScrapeData>(
       this.config,
       "POST",
@@ -126,7 +145,7 @@ export class Webscrape {
   }
 
   /**
-   * LLM structured extraction. Costs 5 credits (+5 with `stealth`).
+   * LLM structured extraction.
    *
    * The generic types `data.result`: `smartscraper<Story>(...)` gives
    * `res.data.result: Story | null | undefined`.
@@ -135,6 +154,7 @@ export class Webscrape {
     request: SmartScraperRequest,
     options?: RequestOptions,
   ): Promise<SmartScraperResponse<T>> {
+    validateSource(request);
     return requestEnvelope<SmartScraperData<T>>(
       this.config,
       "POST",
@@ -155,13 +175,13 @@ export class SmartBrowse {
   }
 
   /** Dispatch a recipe replay run (async). Returns immediately with a `run_id`. */
-  run(recipeId: string, options?: RequestOptions): Promise<SmartBrowseRunDispatchResponse> {
+  run(recipeId: string, options?: DispatchOptions): Promise<SmartBrowseRunDispatchResponse> {
     const path = `/smartbrowse/recipes/${encodeURIComponent(recipeId)}/run`;
     return requestEnvelope<SmartBrowseRunDispatchData>(
-      this.config,
+      { ...this.config, maxRetries: 0 },
       "POST",
       path,
-      undefined,
+      options?.inputs && Object.keys(options.inputs).length ? { inputs: options.inputs } : undefined,
       options,
     ) as Promise<SmartBrowseRunDispatchResponse>;
   }
@@ -220,7 +240,7 @@ export class SmartBrowse {
 
   /** Dispatch a run and wait for it to finish. Shorthand for `run()` then `waitForRun()`. */
   async runAndWait(recipeId: string, options: WaitOptions = {}): Promise<SmartBrowseRunResponse> {
-    const dispatch = await this.run(recipeId, { signal: options.signal });
+    const dispatch = await this.run(recipeId, options);
     return this.waitForRun(dispatch.data.run_id, options);
   }
 }

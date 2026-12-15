@@ -1,46 +1,59 @@
 # webscrape.ai SDKs
 
-Official client SDKs for the [webscrape.ai](https://webscrape.ai) API.
+Use the [webscrape.ai API](https://webscrape.ai/docs) from Go, Python, Node.js, Rust or Java.
+Each client reads `WEBSCRAPE_API_KEY` from the environment. Create a key in the
+[dashboard](https://webscrape.ai/app/api-keys).
 
-> This directory ships as the `sdk/` folder of
-> [`github.com/webscrape-ai/webscrape-ai`](https://github.com/webscrape-ai/webscrape-ai)
-> and is fully self-contained.
+| Language | Package | Examples and setup |
+| --- | --- | --- |
+| Go | [github.com/webscrape-ai/webscrape-ai/sdk/go](https://pkg.go.dev/github.com/webscrape-ai/webscrape-ai/sdk/go) | [Go](sdk/go/) |
+| Python | [webscrape-ai](https://pypi.org/project/webscrape-ai/) | [Python](sdk/python/) |
+| Node.js / TypeScript | [webscrape-ai](https://www.npmjs.com/package/webscrape-ai) | [Node.js](sdk/node/) |
+| Rust | [webscrape-ai](https://crates.io/crates/webscrape-ai) | [Rust](sdk/rust/) |
+| Java | `ai.webscrape:webscrape-sdk` | [Java](sdk/java/) |
 
-| Language | Package | Directory |
-|---|---|---|
-| Go | [`github.com/webscrape-ai/webscrape-ai/sdk/go`](https://pkg.go.dev/github.com/webscrape-ai/webscrape-ai/sdk/go) | [`go/`](go/) |
-| Python | [`webscrape-ai`](https://pypi.org/project/webscrape-ai/) (import `webscrape_ai`) | [`python/`](python/) |
-| Node / TypeScript | [`webscrape-ai`](https://www.npmjs.com/package/webscrape-ai) | [`node/`](node/) |
-| Rust | [`webscrape-ai`](https://crates.io/crates/webscrape-ai) (lib `webscrape_ai`) | [`rust/`](rust/) |
-| Java | `ai.webscrape:webscrape-sdk` | [`java/`](java/) |
+## Choose a method
 
-## Covered API surface
+Use typed helpers to fetch or extract a page, dispatch and poll a SmartBrowse run,
+or check usage. The [generated methods](sdk/API.md) cover every operation in the
+[OpenAPI contract](sdk/openapi.yaml), including recipe discovery, Browse sessions,
+persistent profiles, downloads, live view and recordings. They return full JSON
+objects or bytes and make one attempt. A method on main may be newer than your package.
 
-- `POST /v1/scrape` — fetch a URL as HTML, cleaned markdown, or links
-- `POST /v1/smartscraper` — LLM structured extraction with optional JSON-schema validation
-- `POST /v1/smartbrowse/recipes/{id}/run` — dispatch a SmartBrowse run
-- `GET /v1/smartbrowse/runs/{id}` — poll a run
-- `GET /v1/smartbrowse/usage` — plan caps + rolling 30-day usage
+```python
+from webscrape_ai import Client
 
-Every SDK ships the same conveniences: automatic retry with exponential backoff on
-rate-limited and failed requests (failed requests are never charged, so retries are always
-safe), a `run_and_wait` helper that turns the SmartBrowse dispatch+poll two-step into one
-call, and `WEBSCRAPE_API_KEY` env-var pickup.
-
-## API reference
-
-[`openapi.yaml`](openapi.yaml) is the vendored public spec; full documentation lives at
-[webscrape.ai/docs](https://webscrape.ai/docs).
-
-## Development
-
-```bash
-make all        # build + test all five SDKs
-make go python node rust java   # individually
+with Client() as client:
+    recipes = client.api.list_smart_browse_recipes(limit=10)
+    for recipe in recipes["data"]["items"]:
+        print(recipe["id"], recipe["name"])
 ```
 
-Toolchains: Go ≥ 1.22, Python ≥ 3.10, Node ≥ 18 (+pnpm), Rust stable, JDK ≥ 11 (+Maven).
+## Updating an integration
 
-## License
+- Use `format: "markdown"` and read `data.markdown`. With `clean: true`, `data.html` contains cleaned HTML.
+- Remove the retired `parse_mode` and `experimental` arguments when upgrading from 0.1.0.
+- Use `html` or `markdown` for saved content. On URL requests, browser controls and screenshots use the browser rate.
+- SmartBrowse dispatch makes one attempt. After a lost response, check run history before dispatching again. The polling helpers still retry transient errors.
+- Store Browse connection URLs and screenshot URLs as secrets. Check [rates](https://webscrape.ai/docs/concepts/credits) before starting a session.
 
-MIT — see [LICENSE](LICENSE).
+## Develop
+
+Use Python 3.10+, Go 1.22+, Node 18+ with pnpm 10, Rust stable and JDK 11+ with Maven.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r sdk/codegen/requirements.txt
+make -C sdk generate
+make -C sdk check-generated
+make -C sdk all
+```
+
+After updating the public spec, regenerate the methods and review changes to typed
+helpers and examples. CI checks the generated files, compares typed field names with schemas
+and runs each language suite. Add support for new parameter or content types in
+[codegen](sdk/codegen/) before regenerating. The generator runs only during development.
+Registry releases use separate tag workflows.
+
+[MIT license](LICENSE)

@@ -1,0 +1,49 @@
+// Code generated from openapi.yaml by codegen/generate.py. DO NOT EDIT.
+package webscrape
+
+import (
+ "context"
+ "encoding/json"
+ "errors"
+ "net/url"
+ "regexp"
+ "strconv"
+)
+
+// API provides one-shot methods returning the complete JSON response or file bytes.
+type API struct { client *Client }
+
+var resourceID = regexp.MustCompile("^[a-zA-Z0-9_-]+$")
+{% for op in ops %}
+
+// {{ op.name[0]|upper }}{{ op.name[1:] }} calls {{ op.method }} {{ op.path }}.
+func (a *API) {{ op.name[0]|upper }}{{ op.name[1:] }}(ctx context.Context{% for p in op.params %}, {{p.var}} {{ '*' if p.optional and p.typ != 'json' else '' }}{{ {'string':'string','integer':'int','json':'map[string]any'}[p.typ] }}{% endfor %}) ({{ '[]byte' if op.binary else 'map[string]any' }}, error) {
+{% for p in op.params if p.kind == "path" %}
+ if !resourceID.MatchString({{ p.var }}) { return nil,errors.New("webscrape: invalid resource ID") }
+{% endfor %}
+ path := {% for s in op.segments if s %}{{ s[1:-1] if s.startswith('{') else '"' + s + '"' }}{{ ' + ' if not loop.last else '' }}{% endfor %}
+
+{% if op.query %}
+ query := url.Values{}
+{% for p in op.query %}
+ if {{ p.var }} != nil { query.Set("{{ p.key }}", {{ 'strconv.Itoa(*' + p.var + ')' if p.typ == 'integer' else '*' + p.var }}) }
+{% endfor %}
+ if len(query)>0 {path += "?" + query.Encode()}
+{% endif %}
+{% if op.body %}
+ var payload []byte
+ if body != nil {
+  encoded, err := json.Marshal(body)
+  if err != nil { return nil,err }
+  payload = encoded
+ }
+{% endif %}
+{% if op.headers %}
+ headers := map[string]string{}
+{% for p in op.headers %}
+ if {{ p.var }} != nil { headers["{{ p.key }}"] = *{{ p.var }} }
+{% endfor %}
+{% endif %}
+ return a.{{ 'bytes' if op.binary else 'json' }}(ctx,"{{ op.method }}",path,{{ 'payload' if op.body else 'nil' }},{{ 'headers' if op.headers else ('map[string]string{"Accept": "*/*"}' if op.binary else 'nil') }})
+}
+{% endfor %}

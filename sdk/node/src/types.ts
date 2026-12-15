@@ -11,9 +11,6 @@
 // Shared enums
 // ---------------------------------------------------------------------------
 
-/** Cleaner mode used when converting HTML to markdown. */
-export type ParseMode = "accurate" | "speed";
-
 /** Extraction thoroughness knob for `smartscraper`. */
 export type DetailLevel = "low" | "medium" | "high";
 
@@ -73,13 +70,37 @@ export type Envelope<D> = CompletedResponse<D> | QueuedResponse<D>;
 // /scrape
 // ---------------------------------------------------------------------------
 
-export interface ScrapeRequest {
-  /** The URL to fetch. The only content source available to API callers. */
-  website_url: string;
-  /** Convert HTML to cleaned markdown. */
+export type BrowserAction =
+  | { type: "click"; selector: string }
+  | { type: "type"; selector: string; text: string }
+  | { type: "press"; key: string; selector?: string }
+  | { type: "wait"; ms: number }
+  | { type: "wait"; selector: string; timeout_ms?: number }
+  | { type: "scroll" };
+
+type ContentSource =
+  | { website_url: string; html?: never; markdown?: never }
+  | { html: string; website_url?: string; markdown?: never }
+  | { markdown: string; website_url?: string; html?: never };
+
+interface BrowserOptions {
+  wait_for?: ({ selector: string } | { text: string } | { network_idle: true }) & { timeout_ms?: number };
+  actions?: BrowserAction[];
+  scroll?: { times: number } | { until_selector_count: { selector: string; count: number } };
+  screenshot?: boolean | { full_page: boolean; selector?: never } | { selector: string; full_page?: never };
+}
+
+export interface Capture {
+  source?: { final_url: string | null; status_code: number | null; browser: boolean; cached: boolean };
+  warnings?: Array<{ code: string; message: string; path?: string; step?: number; returned?: number; detected?: number }>;
+  screenshot?: { url: string; expires_at: string; width: number; height: number } | null;
+}
+
+export type ScrapeRequest = ContentSource & BrowserOptions & {
+  format?: "html" | "markdown";
+  formats?: Array<"html" | "raw_html" | "markdown" | "images" | "links" | "screenshot" | (string & {})>;
+  /** Convert HTML to cleaned HTML. */
   clean?: boolean;
-  /** Cleaner mode when `clean` is set. */
-  parse_mode?: ParseMode;
   /** When cleaning, replace inline images with their alt text. Defaults true server-side. */
   tag_truncate?: boolean;
   /** Include a deduplicated list of outbound links. */
@@ -96,7 +117,7 @@ export interface ScrapeRequest {
    * with a query string or fragment.
    */
   max_age?: number;
-  /** Browser-based stealth fetch. +2 credits. */
+  /** Browser-based stealth fetch. */
   stealth?: boolean;
 }
 
@@ -106,6 +127,15 @@ export interface LinkInfo {
 }
 
 export interface PageMetadata {
+  canonical?: string | null;
+  author?: string | null;
+  keywords?: string[] | null;
+  site_name?: string | null;
+  image?: string | null;
+  type?: string | null;
+  published_time?: string | null;
+  modified_time?: string | null;
+  favicon?: string | null;
   title: string | null;
   description: string | null;
   language: string | null;
@@ -116,22 +146,25 @@ export interface PageMetadata {
  * hints), when available.
  */
 export interface StructuredData {
-  json_ld?: unknown[];
-  microdata?: unknown[];
+  json_ld?: unknown[] | null;
+  microdata?: unknown[] | null;
   pagination?: { next?: string | null; prev?: string | null } | null;
   [key: string]: unknown;
 }
 
-export interface ScrapeData {
+export interface ScrapeData extends Capture {
+  markdown?: string | null;
+  raw_html?: string;
+  images?: Array<{ src: string; alt: string }>;
   /** Extraction id, distinct from the top-level `request_id`. */
   request_id: string;
-  /** Raw HTML, or markdown when `clean: true` or the source was a PDF. */
+  /** Raw or cleaned HTML, or converted PDF text. */
   html?: string | null;
-  content_type?: "html" | "pdf";
+  content_type?: string;
   /** True when the cleaner pass actually ran. */
   cleaned?: boolean;
-  /** Present only with `extract_links: true`. */
-  links?: LinkInfo[];
+  /** Present when links are requested. */
+  links?: LinkInfo[] | null;
   /** HTML-only metadata; null for PDFs. */
   metadata?: PageMetadata | null;
   structured_data?: StructuredData | null;
@@ -144,35 +177,28 @@ export type ScrapeResponse = CompletedResponse<ScrapeData>;
 // /smartscraper
 // ---------------------------------------------------------------------------
 
-export interface SmartScraperRequest {
-  website_url: string;
+export type SmartScraperRequest = ContentSource & BrowserOptions & {
   /** Plain-English description of what to extract. Field is `user_prompt`, not `prompt`. */
   user_prompt: string;
   /** JSON Schema the result is validated against (one repair attempt). */
   output_schema?: Record<string, unknown>;
   page_complexity?: PageComplexity;
   detail_level?: DetailLevel;
-  parse_mode?: ParseMode;
   /** Return the raw extracted text as a string; bypasses schema validation. */
   plain_text?: boolean;
   include_tags?: string[];
   exclude_tags?: string[];
   /** Trim boilerplate before extraction. Tri-state: omit to use the server default. */
   reduce_content?: boolean;
-  /**
-   * Opt in to an alternate extraction path that can do better on hard-to-parse
-   * pages. Behavior may change without notice.
-   */
-  experimental?: boolean;
   /** Custom request headers forwarded to the fetcher. Providing headers disables URL caching for this request. */
   headers?: Record<string, string>;
   /** URL-cache opt-in; same semantics as `/scrape`. */
   max_age?: number;
-  /** Browser-based stealth fetch. +5 credits. */
+  /** Browser-based stealth fetch. */
   stealth?: boolean;
 }
 
-export interface SmartScraperData<T = unknown> {
+export interface SmartScraperData<T = unknown> extends Capture {
   /** Extraction id, distinct from the top-level `request_id`. */
   request_id: string;
   /**
@@ -190,9 +216,10 @@ export type SmartScraperResponse<T = unknown> = CompletedResponse<SmartScraperDa
 // ---------------------------------------------------------------------------
 
 export interface SmartBrowseRunDispatchData {
+  trigger?: string | null;
   run_id: string;
   recipe_id: string;
-  /** Always `running` on dispatch. */
+  /** Queued or running on dispatch. */
   run_status: RunStatus;
   poll_url: string;
   created_at: string;
@@ -201,12 +228,14 @@ export interface SmartBrowseRunDispatchData {
 export type SmartBrowseRunDispatchResponse = QueuedResponse<SmartBrowseRunDispatchData>;
 
 export interface SmartBrowseRunResultPage {
+  url?: string;
   items?: Array<Record<string, unknown>>;
   [key: string]: unknown;
 }
 
 export interface SmartBrowseRunResult {
-  pages?: SmartBrowseRunResultPage[];
+  pages?: SmartBrowseRunResultPage[] | null;
+  enrichment?: Record<string, unknown>;
   mode?: string;
   drift?: number;
   warnings?: string[];
@@ -214,6 +243,16 @@ export interface SmartBrowseRunResult {
 }
 
 export interface SmartBrowseRunData {
+  coverage?: string | null;
+  review_needed?: boolean | null;
+  stop_reason?: string | null;
+  stopped_at_page?: number | null;
+  effective_cap?: number | null;
+  clamped_by_credits?: boolean | null;
+  trigger?: string | null;
+  api_key_id?: number | null;
+  schedule_id?: string | null;
+  inputs?: Record<string, string> | null;
   id: string;
   recipe_id: string;
   run_status: RunStatus;
@@ -225,7 +264,7 @@ export interface SmartBrowseRunData {
   completed_at?: string | null;
   /** Set only on `failed` / `cancelled` runs. */
   error?: string;
-  /** Present once the run is `completed`. */
+  /** Read rows on completion. Failed runs can include diagnostics. */
   result?: SmartBrowseRunResult;
   created_at: string;
 }
@@ -236,7 +275,7 @@ export interface SmartBrowseLastRun {
   id: string;
   status: RunStatus;
   pages_extracted: number;
-  /** Page ceiling actually applied: `min(plan pages/run, balance / cost_per_page)`. */
+  /** Page ceiling after plan, recipe, sample and credit limits. */
   effective_cap: number;
   /** True when credits, not the plan, were the binding page-count constraint. */
   clamped_by_credits: boolean;
@@ -245,6 +284,7 @@ export interface SmartBrowseLastRun {
 }
 
 export interface SmartBrowseUsageData {
+  available_pages?: number | null;
   runs_used_30d: number;
   runs_per_month_cap: number;
   pages_per_run_cap: number;

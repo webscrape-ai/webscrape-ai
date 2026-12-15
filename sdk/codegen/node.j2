@@ -1,0 +1,26 @@
+// Generated from openapi.yaml by codegen/generate.py.
+import { requestRaw, type HttpConfig } from "./http";
+
+function resourceId(value: string): string {
+  if (!/^[a-zA-Z0-9_-]+$/.test(value)) throw new TypeError("Expected a resource ID");
+  return value;
+}
+
+export class Api {
+  constructor(private readonly config: HttpConfig) {}
+{% for op in ops %}
+
+  /** {{ op.method }} {{ op.path }} */
+  {{ op.name }}({% for p in op.params %}{{ p.var }}{{ '?' if p.optional else '' }}: {{ {'string':'string','integer':'number','json':'Record<string, unknown>'}[p.typ] }}{{ ', ' if not loop.last else '' }}{% endfor %}) {
+    const path = `{% for s in op.segments %}{{ '$' + '{resourceId(' + s[1:-1] + ')}' if s.startswith('{') else s }}{% endfor %}`;
+{% if op.query %}
+    const query = new URLSearchParams();
+{% for p in op.query %}
+    if ({{ p.var }} !== undefined) query.set("{{ p.key }}", String({{ p.var }}));
+{% endfor %}
+{% endif %}
+    return requestRaw(this.config, "{{ op.method }}", path{{ ' + (query.toString() ? "?" + query : "")' if op.query else '' }},
+      {{ 'body' if op.body else 'undefined' }}, {{ 'true' if op.binary else 'false' }}{% for p in op.headers %}, {{ p.var }} === undefined ? {} : { "{{ p.key }}": {{ p.var }} }{% endfor %});
+  }
+{% endfor %}
+}

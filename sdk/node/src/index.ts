@@ -5,7 +5,7 @@
  */
 
 export { Webscrape, SmartBrowse } from "./client";
-export type { WebscrapeOptions, WaitOptions } from "./client";
+export type { WebscrapeOptions, DispatchOptions, WaitOptions } from "./client";
 export type { RequestOptions, FetchImpl } from "./http";
 export { VERSION } from "./version";
 
@@ -31,7 +31,8 @@ export {
 } from "./errors";
 
 export type {
-  ParseMode,
+  BrowserAction,
+  Capture,
   DetailLevel,
   PageComplexity,
   RunStatus,

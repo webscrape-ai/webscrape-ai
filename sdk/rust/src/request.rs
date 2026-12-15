@@ -6,16 +6,6 @@ use std::collections::HashMap;
 use serde::Serialize;
 use serde_json::Value;
 
-/// Cleaner mode used when `clean: true`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ParseMode {
-    /// More forgiving on malformed pages (default).
-    Accurate,
-    /// Faster, less forgiving.
-    Speed,
-}
-
 /// Page-complexity hint for [`SmartScraperRequest`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -53,14 +43,27 @@ pub enum DetailLevel {
 /// ```
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ScrapeRequest {
-    /// The URL to fetch. Required.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub html: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub markdown: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_for: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actions: Option<Vec<Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scroll: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screenshot: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub formats: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub website_url: String,
-    /// Convert HTML to cleaned markdown.
+    /// Convert HTML to cleaned HTML.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clean: Option<bool>,
-    /// Cleaner mode when `clean`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub parse_mode: Option<ParseMode>,
     /// Replace inline images with alt text when `clean` (tri-state).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tag_truncate: Option<bool>,
@@ -79,12 +82,67 @@ pub struct ScrapeRequest {
     /// URL-cache opt-in in seconds (tri-state; omitted = fetch fresh).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_age: Option<u64>,
-    /// Browser-based stealth fetch. +2 credits.
+    /// Browser-based stealth fetch.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stealth: Option<bool>,
 }
 
 impl ScrapeRequest {
+    pub(crate) fn validate(&self) -> crate::Result<()> {
+        if self.html.is_some() && self.markdown.is_some() {
+            return Err(crate::Error::Config("Choose HTML or Markdown".into()));
+        }
+        match self.html.as_ref().or(self.markdown.as_ref()) {
+            Some(content) if content.len() > 2097152 => Err(crate::Error::Config(
+                "Supplied content exceeds 2 MiB".into(),
+            )),
+            None if self.website_url.is_empty() => {
+                Err(crate::Error::Config("Supply a content source".into()))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub fn html(mut self, value: impl Into<String>) -> Self {
+        self.html = Some(value.into());
+        self
+    }
+
+    pub fn markdown(mut self, value: impl Into<String>) -> Self {
+        self.markdown = Some(value.into());
+        self
+    }
+
+    pub fn wait_for(mut self, value: Value) -> Self {
+        self.wait_for = Some(value);
+        self
+    }
+
+    pub fn actions(mut self, value: Vec<Value>) -> Self {
+        self.actions = Some(value);
+        self
+    }
+
+    pub fn scroll(mut self, value: Value) -> Self {
+        self.scroll = Some(value);
+        self
+    }
+
+    pub fn screenshot(mut self, value: impl Into<Value>) -> Self {
+        self.screenshot = Some(value.into());
+        self
+    }
+
+    pub fn format(mut self, value: impl Into<String>) -> Self {
+        self.format = Some(value.into());
+        self
+    }
+
+    pub fn formats(mut self, value: Vec<String>) -> Self {
+        self.formats = Some(value);
+        self
+    }
+
     /// Start a request for `website_url`.
     pub fn new(website_url: impl Into<String>) -> Self {
         Self {
@@ -93,15 +151,9 @@ impl ScrapeRequest {
         }
     }
 
-    /// Convert HTML to cleaned markdown.
+    /// Convert HTML to cleaned HTML.
     pub fn clean(mut self, clean: bool) -> Self {
         self.clean = Some(clean);
-        self
-    }
-
-    /// Set the cleaner mode.
-    pub fn parse_mode(mut self, mode: ParseMode) -> Self {
-        self.parse_mode = Some(mode);
         self
     }
 
@@ -157,7 +209,7 @@ impl ScrapeRequest {
         self
     }
 
-    /// Use browser-based stealth fetch (+2 credits).
+    /// Use browser-based stealth fetch.
     pub fn stealth(mut self, stealth: bool) -> Self {
         self.stealth = Some(stealth);
         self
@@ -169,7 +221,19 @@ impl ScrapeRequest {
 /// Build with [`SmartScraperRequest::new`]; only fields you touch are serialized.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct SmartScraperRequest {
-    /// The URL to extract from. Required.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub html: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub markdown: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_for: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actions: Option<Vec<Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scroll: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screenshot: Option<Value>,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub website_url: String,
     /// Plain-English description of what to extract. Required.
     /// (Wire field name is `user_prompt`, not `prompt`.)
@@ -183,9 +247,6 @@ pub struct SmartScraperRequest {
     /// How exhaustively to populate the result.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail_level: Option<DetailLevel>,
-    /// Cleaner mode.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub parse_mode: Option<ParseMode>,
     /// Return raw text under `result` (bypasses schema validation).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plain_text: Option<bool>,
@@ -198,10 +259,6 @@ pub struct SmartScraperRequest {
     /// Trim long content before extraction (tri-state; server default when unset).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reduce_content: Option<bool>,
-    /// Opt in to an alternate extraction path that can do better on
-    /// hard-to-parse pages. Behavior may change without notice.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub experimental: Option<bool>,
     /// Custom request headers forwarded to the fetcher. Providing headers
     /// disables URL caching for this request.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -209,12 +266,57 @@ pub struct SmartScraperRequest {
     /// URL-cache opt-in in seconds (same semantics as `/scrape`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_age: Option<u64>,
-    /// Browser-based stealth fetch. +5 credits.
+    /// Browser-based stealth fetch.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stealth: Option<bool>,
 }
 
 impl SmartScraperRequest {
+    pub(crate) fn validate(&self) -> crate::Result<()> {
+        if self.html.is_some() && self.markdown.is_some() {
+            return Err(crate::Error::Config("Choose HTML or Markdown".into()));
+        }
+        match self.html.as_ref().or(self.markdown.as_ref()) {
+            Some(content) if content.len() > 2097152 => Err(crate::Error::Config(
+                "Supplied content exceeds 2 MiB".into(),
+            )),
+            None if self.website_url.is_empty() => {
+                Err(crate::Error::Config("Supply a content source".into()))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub fn html(mut self, value: impl Into<String>) -> Self {
+        self.html = Some(value.into());
+        self
+    }
+
+    pub fn markdown(mut self, value: impl Into<String>) -> Self {
+        self.markdown = Some(value.into());
+        self
+    }
+
+    pub fn wait_for(mut self, value: Value) -> Self {
+        self.wait_for = Some(value);
+        self
+    }
+
+    pub fn actions(mut self, value: Vec<Value>) -> Self {
+        self.actions = Some(value);
+        self
+    }
+
+    pub fn scroll(mut self, value: Value) -> Self {
+        self.scroll = Some(value);
+        self
+    }
+
+    pub fn screenshot(mut self, value: impl Into<Value>) -> Self {
+        self.screenshot = Some(value.into());
+        self
+    }
+
     /// Start a request for `website_url` with the given `user_prompt`.
     pub fn new(website_url: impl Into<String>, user_prompt: impl Into<String>) -> Self {
         Self {
@@ -239,12 +341,6 @@ impl SmartScraperRequest {
     /// Set the detail level.
     pub fn detail_level(mut self, level: DetailLevel) -> Self {
         self.detail_level = Some(level);
-        self
-    }
-
-    /// Set the cleaner mode.
-    pub fn parse_mode(mut self, mode: ParseMode) -> Self {
-        self.parse_mode = Some(mode);
         self
     }
 
@@ -280,13 +376,6 @@ impl SmartScraperRequest {
         self
     }
 
-    /// Opt in to an alternate extraction path that can do better on
-    /// hard-to-parse pages. Behavior may change without notice.
-    pub fn experimental(mut self, experimental: bool) -> Self {
-        self.experimental = Some(experimental);
-        self
-    }
-
     /// Add a single custom request header.
     pub fn header(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.headers
@@ -307,7 +396,7 @@ impl SmartScraperRequest {
         self
     }
 
-    /// Use browser-based stealth fetch (+5 credits).
+    /// Use browser-based stealth fetch.
     pub fn stealth(mut self, stealth: bool) -> Self {
         self.stealth = Some(stealth);
         self

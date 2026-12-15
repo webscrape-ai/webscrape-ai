@@ -69,7 +69,7 @@ public final class WebscrapeClient {
 
     // ----------------------------------------------------------------- public API
 
-    /** Fetch a URL as HTML, cleaned markdown, or links. Costs 1 credit (+2 with stealth). */
+    /** Fetch a page as HTML, Markdown, links, images or a screenshot. */
     public WebscrapeResponse<ScrapeData> scrape(ScrapeRequest request) {
         return await(scrapeAsync(request));
     }
@@ -78,7 +78,7 @@ public final class WebscrapeClient {
         return sendAsync(postJson("/scrape", Json.write(request)), ScrapeData.class);
     }
 
-    /** LLM structured extraction. Costs 5 credits (+5 with stealth). */
+    /** LLM structured extraction. */
     public WebscrapeResponse<SmartscraperData> smartscraper(SmartscraperRequest request) {
         return await(smartscraperAsync(request));
     }
@@ -116,7 +116,7 @@ public final class WebscrapeClient {
     }
 
     HttpRequest postEmpty(String path) {
-        // Dispatch takes no body and no Content-Type.
+        // Use saved inputs without a body or Content-Type.
         return baseRequest(path)
                 .POST(HttpRequest.BodyPublishers.noBody())
                 .build();
@@ -126,7 +126,29 @@ public final class WebscrapeClient {
         return baseRequest(path).GET().build();
     }
 
-    private HttpRequest.Builder baseRequest(String path) {
+    /** Public API methods with full JSON responses and binary downloads. */
+    public Api api() {
+        return new Api(this);
+    }
+
+    CompletableFuture<byte[]> readBytes(HttpRequest request) {
+        return httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray())
+                .handle((response, error) -> {
+                    if (error != null) throw mapTransport(unwrap(error));
+                    if (response.statusCode() >= 400) parseEnvelope(response, JsonNode.class);
+                    return response.body();
+                });
+    }
+
+    CompletableFuture<JsonNode> readJson(HttpRequest request) {
+        return readBytes(request).thenApply(bytes -> {
+            JsonNode node = Json.tryParse(bytes);
+            if (node == null) throw new TransportException("Expected a JSON response", null);
+            return node;
+        });
+    }
+
+    HttpRequest.Builder baseRequest(String path) {
         return HttpRequest.newBuilder(URI.create(baseUrl + path))
                 .timeout(timeout)
                 .header("X-API-Key", apiKey)
@@ -135,6 +157,10 @@ public final class WebscrapeClient {
     }
 
     // ----------------------------------------------------------- send + retry (pkg)
+
+    <D> CompletableFuture<WebscrapeResponse<D>> sendOnce(HttpRequest request, Class<D> dataType) {
+        return attempt(request, maxRetries, response -> parseEnvelope(response, dataType));
+    }
 
     <D> CompletableFuture<WebscrapeResponse<D>> sendAsync(HttpRequest request, Class<D> dataType) {
         return attempt(request, 0, resp -> parseEnvelope(resp, dataType));

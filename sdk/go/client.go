@@ -44,6 +44,7 @@ type Client struct {
 
 	// SmartBrowse groups the recipe-replay endpoints.
 	SmartBrowse *SmartBrowseAPI
+	API         *API
 }
 
 // Option configures a [Client] in [New].
@@ -118,6 +119,7 @@ func New(opts ...Option) (*Client, error) {
 		c.httpClient = &http.Client{}
 	}
 	c.baseURL = strings.TrimRight(c.baseURL, "/")
+	c.API = &API{client: c}
 	c.SmartBrowse = &SmartBrowseAPI{client: c}
 	return c, nil
 }
@@ -199,7 +201,7 @@ func (c *Client) do(ctx context.Context, method, path string, reqBody any) (atte
 	var lastErr error
 
 	for attempt := 0; attempt < maxAttempts; attempt++ {
-		res, err := c.doAttempt(ctx, method, url, payload)
+		res, err := c.doAttempt(ctx, method, url, payload, nil)
 		if err != nil {
 			// Caller cancelled or its deadline elapsed: stop and pass through.
 			if ctxErr := ctx.Err(); ctxErr != nil {
@@ -228,7 +230,7 @@ func (c *Client) do(ctx context.Context, method, path string, reqBody any) (atte
 }
 
 // doAttempt performs a single HTTP attempt and fully reads the response body.
-func (c *Client) doAttempt(ctx context.Context, method, url string, payload []byte) (attemptResult, error) {
+func (c *Client) doAttempt(ctx context.Context, method, url string, payload []byte, extra map[string]string) (attemptResult, error) {
 	reqCtx, cancel := c.requestContext(ctx)
 	defer cancel()
 
@@ -243,6 +245,9 @@ func (c *Client) doAttempt(ctx context.Context, method, url string, payload []by
 	req.Header.Set("X-API-Key", c.apiKey)
 	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set("Accept", "application/json")
+	for k, v := range extra {
+		req.Header.Set(k, v)
+	}
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

@@ -7,12 +7,15 @@ import (
 	"net/http"
 )
 
-// SmartScraperRequest is the body for [Client.SmartScraper]. WebsiteURL and
-// UserPrompt are required; the rest are optional and omitted from the JSON body
-// when left at their zero value. Use [Bool] and [Int] for the tri-state fields.
+// SmartScraperRequest accepts a URL or supplied HTML or Markdown.
 type SmartScraperRequest struct {
-	// WebsiteURL is the URL to extract from. Required.
-	WebsiteURL string `json:"website_url"`
+	WebsiteURL string           `json:"website_url,omitempty"`
+	HTML       string           `json:"html,omitempty"`
+	Markdown   string           `json:"markdown,omitempty"`
+	WaitFor    map[string]any   `json:"wait_for,omitempty"`
+	Actions    []map[string]any `json:"actions,omitempty"`
+	Scroll     map[string]any   `json:"scroll,omitempty"`
+	Screenshot any              `json:"screenshot,omitempty"`
 	// UserPrompt is the plain-English description of what to extract.
 	// Required. (The wire field is user_prompt, not prompt.)
 	UserPrompt string `json:"user_prompt"`
@@ -24,8 +27,6 @@ type SmartScraperRequest struct {
 	PageComplexity string `json:"page_complexity,omitempty"`
 	// DetailLevel is "low", "medium" (default), or "high".
 	DetailLevel string `json:"detail_level,omitempty"`
-	// ParseMode selects the cleaner mode: "accurate" (default) or "speed".
-	ParseMode string `json:"parse_mode,omitempty"`
 	// PlainText returns the raw extracted text as a string under result,
 	// bypassing OutputSchema validation. Default false.
 	PlainText *bool `json:"plain_text,omitempty"`
@@ -36,20 +37,20 @@ type SmartScraperRequest struct {
 	// ReduceContent trims long content before extraction (tri-state; server
 	// default when unset). Use Bool to set.
 	ReduceContent *bool `json:"reduce_content,omitempty"`
-	// Experimental opts into an alternate extraction path that can do better
-	// on hard-to-parse pages. Behavior may change without notice. Default false.
-	Experimental *bool `json:"experimental,omitempty"`
 	// Headers are custom request headers forwarded to the fetcher. Providing
 	// headers disables URL caching for this request.
 	Headers map[string]string `json:"headers,omitempty"`
 	// MaxAge opts into the URL cache; same semantics as ScrapeRequest.MaxAge.
 	MaxAge *int `json:"max_age,omitempty"`
-	// Stealth uses browser-based fetching. +5 credits. Default false.
+	// Stealth uses browser-based fetching. Default false.
 	Stealth *bool `json:"stealth,omitempty"`
 }
 
 // SmartScraperData is the data payload of a smartscraper response.
 type SmartScraperData struct {
+	Source     map[string]any   `json:"source"`
+	Warnings   []map[string]any `json:"warnings"`
+	Screenshot map[string]any   `json:"screenshot"`
 	// RequestID is the extraction id (a UUID), distinct from the top-level
 	// envelope request id.
 	RequestID string `json:"request_id"`
@@ -80,10 +81,13 @@ func (r *SmartScraperResponse) DecodeResult(v any) error {
 }
 
 // SmartScraper performs LLM structured extraction, returning JSON validated
-// against OutputSchema when supplied. Cost: 5 credits (+5 with Stealth).
+// against OutputSchema when supplied.
 func (c *Client) SmartScraper(ctx context.Context, req *SmartScraperRequest) (*SmartScraperResponse, error) {
 	if req == nil {
 		return nil, errors.New("webscrape: nil SmartScraperRequest")
+	}
+	if err := validateSource(req.WebsiteURL, req.HTML, req.Markdown); err != nil {
+		return nil, err
 	}
 	var data SmartScraperData
 	meta, err := c.call(ctx, http.MethodPost, "/smartscraper", req, &data)

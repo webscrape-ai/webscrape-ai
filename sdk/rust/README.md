@@ -3,7 +3,7 @@
 [![crates.io](https://img.shields.io/crates/v/webscrape-ai.svg)](https://crates.io/crates/webscrape-ai) [![docs.rs](https://img.shields.io/docsrs/webscrape-ai)](https://docs.rs/webscrape-ai)
 
 Official Rust SDK for the [webscrape.ai](https://webscrape.ai) API — fetch pages
-and get back HTML, cleaned markdown, links, or LLM-structured JSON, plus
+and get back HTML, cleaned HTML, links, or LLM-structured JSON, plus
 real-Chrome recipe replay via SmartBrowse.
 
 - Async-first ([`tokio`]-based), with an optional synchronous `blocking` client.
@@ -27,6 +27,17 @@ Enable the synchronous client with the `blocking` feature:
 ```toml
 webscrape-ai = { version = "0.1", features = ["blocking"] }
 ```
+
+## Current API
+
+Use `client.api().get_browse_usage().await?` to check Browse limits for free.
+See [all generated methods](https://github.com/webscrape-ai/webscrape-ai/blob/main/sdk/API.md)
+for recipe lists, sessions, profiles and file downloads. Generated calls make one attempt.
+Use a source checkout for changes ahead of the latest package release.
+
+For named SmartBrowse inputs, use `client.smartbrowse().run_with_inputs(id, &inputs).await?`.
+Each dispatch can start a paid run. Check history after an uncertain response.
+Automatic retries apply to typed extraction and read calls only.
 
 ## Authentication
 
@@ -54,13 +65,13 @@ let client = Client::from_env()?;
 let resp = client
     .scrape(
         ScrapeRequest::new("https://example.com")
-            .clean(true)          // HTML -> cleaned markdown
+            .clean(true)          // HTML -> cleaned HTML
             .extract_links(true),
     )
     .await?;
 
 println!("credits used: {:?}", resp.credits_used);
-println!("markdown:\n{}", resp.data.html.unwrap_or_default());
+println!("HTML:\n{}", resp.data.html.unwrap_or_default());
 # Ok(()) }
 ```
 

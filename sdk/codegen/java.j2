@@ -1,0 +1,60 @@
+// Generated from openapi.yaml by codegen/generate.py.
+package ai.webscrape.sdk;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import java.net.URLEncoder;
+import java.net.http.HttpRequest;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.StringJoiner;
+import java.util.concurrent.CompletableFuture;
+
+/** One-shot methods returning full JSON responses or file bytes. */
+public final class Api {
+    private final WebscrapeClient client;
+
+    Api(WebscrapeClient client) {
+        this.client = client;
+    }
+
+    static String resourceId(String value) {
+        if (!value.matches("[a-zA-Z0-9_-]+")) throw new IllegalArgumentException("Expected a resource ID");
+        return value;
+    }
+{% for op in ops %}
+{% set result = 'byte[]' if op.binary else 'JsonNode' %}
+{% set args %}{% for p in op.params %}{{ {'string':'String','integer':'Integer','json':'Map<String, ?>'}[p.typ] }} {{p.var}}{{ ', ' if not loop.last else '' }}{% endfor %}{% endset %}
+
+    /** {{ op.method }} {{ op.path }} */
+    public {{result}} {{op.name}}({{args}}) {
+        return WebscrapeClient.await({{op.name}}Async({{ op.params|map(attribute='var')|join(', ') }}));
+    }
+
+    public CompletableFuture<{{result}}> {{op.name}}Async({{args}}) {
+        String path = {% for s in op.segments if s %}{{ 'resourceId(' + s[1:-1] + ')' if s.startswith('{') else '"' + s + '"' }}{{ ' + ' if not loop.last else '' }}{% endfor %};
+{% if op.query %}
+        StringJoiner query = new StringJoiner("&", "?", "").setEmptyValue("");
+{% for p in op.query %}
+        if ({{p.var}} != null) query.add("{{p.key}}=" + URLEncoder.encode({{p.var}}.toString(), StandardCharsets.UTF_8));
+{% endfor %}
+        path += query;
+{% endif %}
+        HttpRequest.Builder req = client.baseRequest(path);
+{% if op.binary %}
+        req.setHeader("Accept", "*/*");
+{% endif %}
+{% for p in op.headers %}
+        if ({{p.var}} != null) req.header("{{p.key}}", {{p.var}});
+{% endfor %}
+{% if op.body %}
+        if (body != null) req.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofByteArray(Json.write(body)));
+        else req.POST(HttpRequest.BodyPublishers.noBody());
+{% elif op.method == 'POST' %}
+        req.POST(HttpRequest.BodyPublishers.noBody());
+{% else %}
+        req.{{ op.method }}();
+{% endif %}
+        return client.{{ 'readBytes' if op.binary else 'readJson' }}(req.build());
+    }
+{% endfor %}
+}

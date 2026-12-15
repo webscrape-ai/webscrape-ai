@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 import random
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Mapping, Optional
 
 import httpx
 
@@ -37,70 +37,22 @@ def _drop_none(d: dict) -> dict:
     return {k: v for k, v in d.items() if v is not None}
 
 
-def build_scrape_body(
-    *,
-    website_url: str,
-    clean: Optional[bool],
-    parse_mode: Optional[str],
-    tag_truncate: Optional[bool],
-    extract_links: Optional[bool],
-    include_tags: Optional[Sequence[str]],
-    exclude_tags: Optional[Sequence[str]],
-    headers: Optional[Mapping[str, str]],
-    max_age: Optional[int],
-    stealth: Optional[bool],
-) -> dict:
-    return _drop_none(
-        {
-            "website_url": website_url,
-            "clean": clean,
-            "parse_mode": parse_mode,
-            "tag_truncate": tag_truncate,
-            "extract_links": extract_links,
-            "include_tags": list(include_tags) if include_tags is not None else None,
-            "exclude_tags": list(exclude_tags) if exclude_tags is not None else None,
-            "headers": dict(headers) if headers is not None else None,
-            "max_age": max_age,
-            "stealth": stealth,
-        }
-    )
-
-
-def build_smartscraper_body(
-    *,
-    website_url: str,
-    user_prompt: str,
-    output_schema: Optional[Mapping[str, Any]],
-    page_complexity: Optional[str],
-    detail_level: Optional[str],
-    parse_mode: Optional[str],
-    plain_text: Optional[bool],
-    include_tags: Optional[Sequence[str]],
-    exclude_tags: Optional[Sequence[str]],
-    reduce_content: Optional[bool],
-    experimental: Optional[bool],
-    headers: Optional[Mapping[str, str]],
-    max_age: Optional[int],
-    stealth: Optional[bool],
-) -> dict:
-    return _drop_none(
-        {
-            "website_url": website_url,
-            "user_prompt": user_prompt,
-            "output_schema": dict(output_schema) if output_schema is not None else None,
-            "page_complexity": page_complexity,
-            "detail_level": detail_level,
-            "parse_mode": parse_mode,
-            "plain_text": plain_text,
-            "include_tags": list(include_tags) if include_tags is not None else None,
-            "exclude_tags": list(exclude_tags) if exclude_tags is not None else None,
-            "reduce_content": reduce_content,
-            "experimental": experimental,
-            "headers": dict(headers) if headers is not None else None,
-            "max_age": max_age,
-            "stealth": stealth,
-        }
-    )
+def build_page_body(**values: Any) -> dict:
+    body = _drop_none(values)
+    if "html" in body and "markdown" in body:
+        raise ValueError("Choose HTML or Markdown")
+    content = body.get("html", body.get("markdown"))
+    if content is None and not body.get("website_url"):
+        raise ValueError("Supply website_url, html or markdown")
+    if content is not None and len(content.encode("utf-8")) > 2097152:
+        raise ValueError("Supplied content exceeds 2 MiB")
+    for key in ("headers", "output_schema", "wait_for", "scroll"):
+        if key in body:
+            body[key] = dict(body[key])
+    for key in ("include_tags", "exclude_tags", "formats", "actions"):
+        if key in body:
+            body[key] = list(body[key])
+    return body
 
 
 def retry_after_seconds(headers: Mapping[str, str]) -> Optional[float]:
@@ -127,7 +79,9 @@ class _BaseClient:
         timeout: float = DEFAULT_TIMEOUT,
         max_retries: int = DEFAULT_MAX_RETRIES,
     ) -> None:
-        resolved = api_key if api_key is not None else os.environ.get("WEBSCRAPE_API_KEY")
+        resolved = (
+            api_key if api_key is not None else os.environ.get("WEBSCRAPE_API_KEY")
+        )
         if not resolved:
             raise ConfigurationError(
                 "No API key provided. Pass api_key=... to the client or set the "
@@ -182,7 +136,9 @@ class _BaseClient:
                 return payload
             # 2xx with an error envelope or a non-dict body: treat as an error.
 
-        raise self._build_api_error(status_code, payload, header_request_id, response.headers)
+        raise self._build_api_error(
+            status_code, payload, header_request_id, response.headers
+        )
 
     def _build_api_error(
         self,

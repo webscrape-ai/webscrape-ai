@@ -171,3 +171,14 @@ fn build_api_error(
 
     ApiError::new(status, code, message, details, request_id, retry_after)
 }
+
+pub(crate) fn validate_id(id: &str) -> Result<()> {
+    if id.is_empty()
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err(Error::Config("expected a resource ID".into()));
+    }
+    Ok(())
+}

@@ -18,7 +18,7 @@
 //!     .await?;
 //!
 //! println!("credits used: {:?}", resp.credits_used);
-//! println!("markdown: {:?}", resp.data.html);
+//! println!("HTML: {:?}", resp.data.html);
 //! # Ok(()) }
 //! ```
 //!
@@ -72,9 +72,9 @@ mod transport;
 #[cfg(feature = "blocking")]
 pub mod blocking;
 
-pub use client::{Client, ClientBuilder, SmartBrowse};
+pub use client::{Api, Client, ClientBuilder, SmartBrowse};
 pub use error::{ApiError, Error, ErrorCode, Result};
-pub use request::{DetailLevel, PageComplexity, ParseMode, ScrapeRequest, SmartScraperRequest};
+pub use request::{DetailLevel, PageComplexity, ScrapeRequest, SmartScraperRequest};
 pub use response::{
     LinkInfo, PageMetadata, Response, RunStatus, ScrapeData, SmartBrowseDispatch,
     SmartBrowseLastRun, SmartBrowseRun, SmartBrowseUsage, SmartScraperData, WaitOptions,

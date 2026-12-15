@@ -40,7 +40,7 @@ public final class SmartBrowseLastRun {
         return pagesExtracted;
     }
 
-    /** Page ceiling actually applied: {@code min(plan pages/run, balance / cost_per_page)}. */
+    /** Page ceiling after plan, recipe, sample and credit limits. */
     public Integer getEffectiveCap() {
         return effectiveCap;
     }

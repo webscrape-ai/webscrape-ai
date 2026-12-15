@@ -5,8 +5,7 @@ import java.util.Objects;
 
 /**
  * Options for the SmartBrowse wait helpers. The poll interval is the <em>initial</em> gap; it
- * grows ×1.5 per poll, capped at 10s. The default timeout of 900s matches the 15-minute hard
- * cap on a run.
+ * grows ×1.5 per poll, capped at 10s. The default timeout is 900s.
  */
 public final class WaitOptions {
 

@@ -24,6 +24,17 @@ import webscrape "github.com/webscrape-ai/webscrape-ai/sdk/go"
 
 Requires Go 1.22 or newer.
 
+## Current API
+
+Use `client.API.GetBrowseUsage(ctx)` to check Browse limits for free.
+See [all generated methods](https://github.com/webscrape-ai/webscrape-ai/blob/main/sdk/API.md)
+for recipe lists, sessions, profiles and file downloads. Generated calls make one attempt.
+Use a source checkout for changes ahead of the latest package release.
+
+For named SmartBrowse inputs, use `client.SmartBrowse.RunWithInputs(ctx, recipeID, inputs)`.
+Each dispatch can start a paid run. Check history after an uncertain response.
+Automatic retries apply to typed extraction and read calls only.
+
 ## Authentication
 
 Create an API key in the [dashboard](https://webscrape.ai/app/api-keys)
@@ -41,13 +52,13 @@ If no key is provided and the env var is unset, `New` fails fast with
 
 ## Quickstart
 
-### Scrape — HTML, cleaned markdown, or links
+### Scrape — HTML, cleaned HTML, or links
 
 ```go
 ctx := context.Background()
 resp, err := client.Scrape(ctx, &webscrape.ScrapeRequest{
     WebsiteURL:   "https://example.com",
-    Clean:        webscrape.Bool(true),  // HTML -> cleaned markdown
+    Clean:        webscrape.Bool(true),  // HTML -> cleaned HTML
     ExtractLinks: webscrape.Bool(true),
 })
 if err != nil {

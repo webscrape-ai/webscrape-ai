@@ -13,6 +13,49 @@ import java.util.List;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public final class ScrapeData {
 
+    @JsonProperty("source")
+    private com.fasterxml.jackson.databind.JsonNode source;
+
+    public com.fasterxml.jackson.databind.JsonNode getSource() {
+        return source;
+    }
+
+    @JsonProperty("warnings")
+    private java.util.List<com.fasterxml.jackson.databind.JsonNode> warnings;
+
+    public java.util.List<com.fasterxml.jackson.databind.JsonNode> getWarnings() {
+        return warnings;
+    }
+
+    @JsonProperty("screenshot")
+    private com.fasterxml.jackson.databind.JsonNode screenshot;
+
+    public com.fasterxml.jackson.databind.JsonNode getScreenshot() {
+        return screenshot;
+    }
+
+    @JsonProperty("markdown")
+    private String markdown;
+
+    public String getMarkdown() {
+        return markdown;
+    }
+
+    @JsonProperty("raw_html")
+    private String rawHtml;
+
+    public String getRawHtml() {
+        return rawHtml;
+    }
+
+    @JsonProperty("images")
+    private java.util.List<com.fasterxml.jackson.databind.JsonNode> images;
+
+    public java.util.List<com.fasterxml.jackson.databind.JsonNode> getImages() {
+        return images;
+    }
+
+
     @JsonProperty("request_id")
     private String requestId;
 
@@ -42,7 +85,7 @@ public final class ScrapeData {
         return requestId;
     }
 
-    /** Raw HTML, or cleaned markdown when {@code clean: true} or the source was a PDF. */
+    /** Raw HTML, or cleaned HTML when {@code clean: true} or the source was a PDF. */
     public String getHtml() {
         return html;
     }

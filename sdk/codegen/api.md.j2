@@ -1,0 +1,29 @@
+# Public API methods
+
+Generated from [openapi.yaml](openapi.yaml). Use `client.api` in Python and Node,
+`client.API` in Go, and `client.api()` in Rust and Java. Java also provides
+an `Async` suffix. Each method makes a single HTTP request. JSON results
+include the entire response, including request IDs and credit counters.
+File and recording methods return bytes, including when you select a JSON
+recording manifest. Decode those bytes as JSON for `format=json`.
+
+Arguments appear in call order. A question mark indicates an optional value.
+Use `nil` in Go, `null` in Java or `None` in Rust to skip an optional argument.
+Python and Node can omit trailing arguments. Use a JSON object for the body.
+
+| HTTP | Node and Java | Python and Rust | Go | Arguments | Result |
+| --- | --- | --- | --- | --- | --- |
+{% for op in ops %}
+| `{{ op.method }} {{ op.path }}` | `{{ op.name }}` | `{{ op.snake }}` | `{{ op.name[0]|upper }}{{ op.name[1:] }}` | {% for p in op.params %}`{{ p.var }}{{ '?' if p.optional else '' }}`{{ ', ' if not loop.last else '' }}{% endfor %} | {{ 'Bytes' if op.binary else 'JSON' }} |
+{% endfor %}
+
+## Credit rates
+
+| Product | Charge |
+| --- | --- |
+| Scrape | {{ rates.scrape.base }} standard or {{ rates.scrape.browser }} with browser features per successful request |
+| SmartScraper | {{ rates.smartscraper.base }} standard or {{ rates.smartscraper.browser }} with browser features per successful request |
+| SmartBrowse | {{ rates.smartbrowse.per_page }} per retained listing page or distinct profile with data |
+| Browse | {{ rates.browse.per_minute }} per minute with a one-minute minimum, plus {{ "{:,}".format(rates.browse.per_gb) }} per GB beyond your allowance |
+
+See [billing details](https://webscrape.ai/docs/concepts/credits) before starting a run or session.

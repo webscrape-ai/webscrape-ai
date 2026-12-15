@@ -54,21 +54,21 @@ impl Client {
         ClientBuilder::default()
     }
 
-    /// Fetch a URL as HTML, cleaned markdown, or links. Costs 1 credit (+2 with
-    /// stealth).
+    /// Fetch a page as HTML, Markdown, links, images or a screenshot.
     pub async fn scrape(&self, request: ScrapeRequest) -> Result<Response<ScrapeData>> {
+        request.validate()?;
         let body = to_value(&request)?;
         self.0
             .execute(Method::POST, "/scrape".to_string(), Some(body))
             .await
     }
 
-    /// LLM structured extraction returning JSON. Costs 5 credits (+5 with
-    /// stealth).
+    /// LLM structured extraction returning JSON.
     pub async fn smartscraper(
         &self,
         request: SmartScraperRequest,
     ) -> Result<Response<SmartScraperData>> {
+        request.validate()?;
         let body = to_value(&request)?;
         self.0
             .execute(Method::POST, "/smartscraper".to_string(), Some(body))
@@ -91,24 +91,49 @@ impl std::fmt::Debug for Client {
     }
 }
 
+include!("api.rs");
+
 impl Inner {
+    fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
+        self.http
+            .request(method, format!("{}{}", self.base_url, path))
+            .header("X-API-Key", &self.api_key)
+            .header(reqwest::header::USER_AGENT, &self.user_agent)
+            .timeout(self.timeout)
+    }
+
+    async fn read_bytes(&self, request: reqwest::RequestBuilder) -> Result<Vec<u8>> {
+        let response = request.send().await.map_err(Error::Transport)?;
+        let status = response.status();
+        let id = transport::header_str(response.headers(), "x-request-id");
+        let delay = transport::parse_retry_after(
+            transport::header_str(response.headers(), "retry-after").as_deref(),
+        );
+        let bytes = response.bytes().await.map_err(Error::Transport)?;
+        if !status.is_success() {
+            transport::process_response::<Value>(status.as_u16(), id, delay, &bytes)?;
+        }
+        Ok(bytes.to_vec())
+    }
+
     async fn execute<T: DeserializeOwned>(
         &self,
         method: Method,
         path: String,
         body: Option<Value>,
     ) -> Result<Response<T>> {
-        let url = format!("{}{}", self.base_url, path);
+        // A dispatch may already have started a billable run.
+        let max_retries = if method == Method::POST && path.ends_with("/run") {
+            0
+        } else {
+            self.max_retries
+        };
         let mut attempt = 0u32;
 
         loop {
             let mut rb = self
-                .http
-                .request(method.clone(), &url)
-                .header("X-API-Key", &self.api_key)
-                .header(reqwest::header::USER_AGENT, &self.user_agent)
-                .header(reqwest::header::ACCEPT, "application/json")
-                .timeout(self.timeout);
+                .request(method.clone(), &path)
+                .header(reqwest::header::ACCEPT, "application/json");
             if let Some(ref b) = body {
                 rb = rb.json(b);
             }
@@ -125,7 +150,7 @@ impl Inner {
                     // replayed.
                     let bytes = resp.bytes().await.map_err(Error::Transport)?;
 
-                    if transport::is_retryable_status(status) && attempt < self.max_retries {
+                    if transport::is_retryable_status(status) && attempt < max_retries {
                         attempt += 1;
                         tokio::time::sleep(transport::backoff_delay(attempt, retry_after)).await;
                         continue;
@@ -141,7 +166,7 @@ impl Inner {
                     if e.is_timeout() {
                         return Err(Error::Timeout(self.timeout));
                     }
-                    if transport::is_retryable_send_error(&e) && attempt < self.max_retries {
+                    if transport::is_retryable_send_error(&e) && attempt < max_retries {
                         attempt += 1;
                         tokio::time::sleep(transport::backoff_delay(attempt, None)).await;
                         continue;
@@ -160,14 +185,26 @@ pub struct SmartBrowse<'a> {
 
 impl SmartBrowse<'_> {
     /// Dispatch a recipe replay run (async). Returns immediately with a run id
-    /// to poll. Costs 2 credits per page, billed on completion.
+    /// to poll. Billed on completion.
     pub async fn run(&self, recipe_id: &str) -> Result<Response<SmartBrowseDispatch>> {
+        self.run_with_inputs(recipe_id, &std::collections::HashMap::new())
+            .await
+    }
+
+    pub async fn run_with_inputs(
+        &self,
+        recipe_id: &str,
+        inputs: &std::collections::HashMap<String, String>,
+    ) -> Result<Response<SmartBrowseDispatch>> {
+        transport::validate_id(recipe_id)?;
         let path = format!("/smartbrowse/recipes/{recipe_id}/run");
-        self.client.0.execute(Method::POST, path, None).await
+        let body = (!inputs.is_empty()).then(|| serde_json::json!({"inputs": inputs}));
+        self.client.0.execute(Method::POST, path, body).await
     }
 
     /// Poll a run's current state (free).
     pub async fn get_run(&self, run_id: &str) -> Result<Response<SmartBrowseRun>> {
+        transport::validate_id(run_id)?;
         let path = format!("/smartbrowse/runs/{run_id}");
         self.client.0.execute(Method::GET, path, None).await
     }

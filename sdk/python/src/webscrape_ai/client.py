@@ -7,6 +7,7 @@ from typing import Any, Literal, Mapping, Optional, Sequence
 
 import httpx
 
+from .api import Api, _id
 from ._constants import (
     DEFAULT_BASE_URL,
     DEFAULT_MAX_RETRIES,
@@ -15,8 +16,7 @@ from ._constants import (
 )
 from ._core import (
     _BaseClient,
-    build_scrape_body,
-    build_smartscraper_body,
+    build_page_body,
     retry_after_seconds,
 )
 from .errors import RunFailedError, WaitTimeoutError
@@ -29,7 +29,6 @@ from .models import (
     SmartScraperResponse,
 )
 
-ParseMode = Literal["accurate", "speed"]
 PageComplexity = Literal["low", "high"]
 DetailLevel = Literal["low", "medium", "high"]
 
@@ -63,6 +62,7 @@ class Client(_BaseClient):
         else:
             self._http = httpx.Client(timeout=timeout)
             self._owns_http = True
+        self.api = Api(self)
         self.smartbrowse = SmartBrowse(self)
 
     # --- lifecycle ---------------------------------------------------------
@@ -79,25 +79,43 @@ class Client(_BaseClient):
 
     # --- transport ---------------------------------------------------------
 
-    def _send(self, method: str, path: str, body: Optional[dict]) -> dict:
+    def _send(
+        self,
+        method: str,
+        path: str,
+        body: Optional[dict],
+        *,
+        single: bool = False,
+        binary: bool = False,
+        extra: dict[str, str] | None = None,
+    ) -> Any:
         url = self._url(path)
         headers = self._request_headers()
+        if extra:
+            headers.update(extra)
+        if binary:
+            headers["Accept"] = "*/*"
+        retries = 0 if single else self._max_retries
         attempt = 0
         while True:
             try:
                 response = self._http.request(method, url, headers=headers, json=body)
             except httpx.HTTPError as exc:
-                if self._is_connect_failure(exc) and attempt < self._max_retries:
+                if self._is_connect_failure(exc) and attempt < retries:
                     time.sleep(self._backoff(attempt))
                     attempt += 1
                     continue
                 raise self._wrap_transport(exc) from exc
 
-            if response.status_code in RETRYABLE_STATUS and attempt < self._max_retries:
-                time.sleep(self._backoff(attempt, retry_after_seconds(response.headers)))
+            if response.status_code in RETRYABLE_STATUS and attempt < retries:
+                time.sleep(
+                    self._backoff(attempt, retry_after_seconds(response.headers))
+                )
                 attempt += 1
                 continue
 
+            if binary and response.is_success:
+                return response.content
             return self._parse_envelope(response)
 
     # --- endpoints ---------------------------------------------------------
@@ -105,9 +123,16 @@ class Client(_BaseClient):
     def scrape(
         self,
         *,
-        website_url: str,
+        website_url: Optional[str] = None,
+        html: Optional[str] = None,
+        markdown: Optional[str] = None,
+        wait_for: Optional[Mapping[str, Any]] = None,
+        actions: Optional[Sequence[dict[str, Any]]] = None,
+        scroll: Optional[Mapping[str, Any]] = None,
+        screenshot: bool | dict[str, Any] | None = None,
+        format: Literal["html", "markdown"] | None = None,
+        formats: Optional[Sequence[str]] = None,
         clean: Optional[bool] = None,
-        parse_mode: Optional[ParseMode] = None,
         tag_truncate: Optional[bool] = None,
         extract_links: Optional[bool] = None,
         include_tags: Optional[Sequence[str]] = None,
@@ -116,11 +141,18 @@ class Client(_BaseClient):
         max_age: Optional[int] = None,
         stealth: Optional[bool] = None,
     ) -> ScrapeResponse:
-        """Fetch a URL as HTML, cleaned markdown, or links. 1 credit (+2 stealth)."""
-        body = build_scrape_body(
+        """Fetch a page as HTML, Markdown, links, images or a screenshot."""
+        body = build_page_body(
             website_url=website_url,
+            html=html,
+            markdown=markdown,
+            wait_for=wait_for,
+            actions=actions,
+            scroll=scroll,
+            screenshot=screenshot,
+            format=format,
+            formats=formats,
             clean=clean,
-            parse_mode=parse_mode,
             tag_truncate=tag_truncate,
             extract_links=extract_links,
             include_tags=include_tags,
@@ -134,34 +166,42 @@ class Client(_BaseClient):
     def smartscraper(
         self,
         *,
-        website_url: str,
+        website_url: Optional[str] = None,
+        html: Optional[str] = None,
+        markdown: Optional[str] = None,
+        wait_for: Optional[Mapping[str, Any]] = None,
+        actions: Optional[Sequence[dict[str, Any]]] = None,
+        scroll: Optional[Mapping[str, Any]] = None,
+        screenshot: bool | dict[str, Any] | None = None,
         user_prompt: str,
         output_schema: Optional[Mapping[str, Any]] = None,
         page_complexity: Optional[PageComplexity] = None,
         detail_level: Optional[DetailLevel] = None,
-        parse_mode: Optional[ParseMode] = None,
         plain_text: Optional[bool] = None,
         include_tags: Optional[Sequence[str]] = None,
         exclude_tags: Optional[Sequence[str]] = None,
         reduce_content: Optional[bool] = None,
-        experimental: Optional[bool] = None,
         headers: Optional[Mapping[str, str]] = None,
         max_age: Optional[int] = None,
         stealth: Optional[bool] = None,
     ) -> SmartScraperResponse:
-        """LLM structured extraction → JSON. 5 credits (+5 stealth)."""
-        body = build_smartscraper_body(
+        """LLM structured extraction → JSON."""
+        body = build_page_body(
             website_url=website_url,
+            html=html,
+            markdown=markdown,
+            wait_for=wait_for,
+            actions=actions,
+            scroll=scroll,
+            screenshot=screenshot,
             user_prompt=user_prompt,
             output_schema=output_schema,
             page_complexity=page_complexity,
             detail_level=detail_level,
-            parse_mode=parse_mode,
             plain_text=plain_text,
             include_tags=include_tags,
             exclude_tags=exclude_tags,
             reduce_content=reduce_content,
-            experimental=experimental,
             headers=headers,
             max_age=max_age,
             stealth=stealth,
@@ -177,16 +217,21 @@ class SmartBrowse:
     def __init__(self, client: Client) -> None:
         self._client = client
 
-    def run(self, recipe_id: str) -> SmartBrowseRunDispatch:
-        """Dispatch a recipe replay run (async on the server). 2 credits/page."""
+    def run(
+        self, recipe_id: str, *, inputs: Mapping[str, str] | None = None
+    ) -> SmartBrowseRunDispatch:
+        """Dispatch a recipe replay run (async on the server). Billed on completion."""
         env = self._client._send(
-            "POST", f"/smartbrowse/recipes/{recipe_id}/run", None
+            "POST",
+            f"/smartbrowse/recipes/{_id(recipe_id)}/run",
+            {"inputs": dict(inputs)} if inputs else None,
+            single=True,
         )
         return SmartBrowseRunDispatch.from_envelope(env)
 
     def get_run(self, run_id: str) -> SmartBrowseRunResponse:
         """Poll a run. Free."""
-        env = self._client._send("GET", f"/smartbrowse/runs/{run_id}", None)
+        env = self._client._send("GET", f"/smartbrowse/runs/{_id(run_id)}", None)
         return SmartBrowseRunResponse.from_envelope(env)
 
     def usage(self) -> SmartBrowseUsageResponse:
@@ -226,14 +271,13 @@ class SmartBrowse:
         self,
         recipe_id: str,
         *,
+        inputs: Mapping[str, str] | None = None,
         poll_interval: float = 2.0,
         timeout: float = 900.0,
     ) -> SmartBrowseRunResponse:
         """Dispatch a run and block until it finishes."""
-        dispatch = self.run(recipe_id)
+        dispatch = self.run(recipe_id, inputs=inputs)
         run_id = dispatch.data.run_id
         if not run_id:
             raise WaitTimeoutError(None, "dispatch response contained no run_id")
-        return self.wait_for_run(
-            run_id, poll_interval=poll_interval, timeout=timeout
-        )
+        return self.wait_for_run(run_id, poll_interval=poll_interval, timeout=timeout)

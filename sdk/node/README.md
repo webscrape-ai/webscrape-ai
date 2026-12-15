@@ -16,6 +16,17 @@ npm install webscrape-ai
 # or: pnpm add webscrape-ai / yarn add webscrape-ai / bun add webscrape-ai
 ```
 
+## Current API
+
+Use `await client.api.getBrowseUsage()` to check Browse limits for free.
+See [all generated methods](https://github.com/webscrape-ai/webscrape-ai/blob/main/sdk/API.md)
+for recipe lists, sessions, profiles and file downloads. Generated calls make one attempt.
+Use a source checkout for changes ahead of the latest package release.
+
+For named SmartBrowse inputs, use `await client.smartbrowse.run(recipeId, { inputs: { query: "lamp" } })`.
+Each dispatch can start a paid run. Check history after an uncertain response.
+Automatic retries apply to typed extraction and read calls only.
+
 ## Authentication
 
 Create an API key in the [dashboard](https://webscrape.ai/app/api-keys) (format
@@ -39,11 +50,11 @@ If no key is passed and none is in the environment, the constructor throws a
 ```ts
 const res = await client.scrape({
   website_url: "https://example.com",
-  clean: true,          // HTML → cleaned markdown
+  clean: true,          // HTML → cleaned HTML
   extract_links: true,
 });
 
-console.log(res.data.html);           // markdown
+console.log(res.data.html);           // cleaned HTML
 console.log(res.data.links);          // [{ url, text }, ...]
 console.log(res.credits_remaining);   // watch your balance drain
 ```

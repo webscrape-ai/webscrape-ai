@@ -15,6 +15,24 @@ import java.util.Objects;
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public final class SmartscraperRequest {
 
+    @JsonProperty("html")
+    private final String html;
+
+    @JsonProperty("markdown")
+    private final String markdown;
+
+    @JsonProperty("wait_for")
+    private final Map<String, Object> waitFor;
+
+    @JsonProperty("actions")
+    private final List<Map<String, Object>> actions;
+
+    @JsonProperty("scroll")
+    private final Map<String, Object> scroll;
+
+    @JsonProperty("screenshot")
+    private final Object screenshot;
+
     @JsonProperty("website_url")
     private final String websiteUrl;
 
@@ -30,9 +48,6 @@ public final class SmartscraperRequest {
     @JsonProperty("detail_level")
     private final String detailLevel;
 
-    @JsonProperty("parse_mode")
-    private final String parseMode;
-
     @JsonProperty("plain_text")
     private final Boolean plainText;
 
@@ -45,9 +60,6 @@ public final class SmartscraperRequest {
     @JsonProperty("reduce_content")
     private final Boolean reduceContent;
 
-    @JsonProperty("experimental")
-    private final Boolean experimental;
-
     @JsonProperty("headers")
     private final Map<String, String> headers;
 
@@ -58,17 +70,21 @@ public final class SmartscraperRequest {
     private final Boolean stealth;
 
     private SmartscraperRequest(Builder b) {
+        this.html = b.html;
+        this.markdown = b.markdown;
+        this.waitFor = b.waitFor;
+        this.actions = b.actions;
+        this.scroll = b.scroll;
+        this.screenshot = b.screenshot;
         this.websiteUrl = b.websiteUrl;
         this.userPrompt = b.userPrompt;
         this.outputSchema = b.outputSchema;
         this.pageComplexity = b.pageComplexity;
         this.detailLevel = b.detailLevel;
-        this.parseMode = b.parseMode;
         this.plainText = b.plainText;
         this.includeTags = b.includeTags;
         this.excludeTags = b.excludeTags;
         this.reduceContent = b.reduceContent;
-        this.experimental = b.experimental;
         this.headers = b.headers;
         this.maxAge = b.maxAge;
         this.stealth = b.stealth;
@@ -92,22 +108,55 @@ public final class SmartscraperRequest {
 
     /** Fluent builder. */
     public static final class Builder {
+        private String html;
+        private String markdown;
+        private Map<String, Object> waitFor;
+        private List<Map<String, Object>> actions;
+        private Map<String, Object> scroll;
+        private Object screenshot;
         private String websiteUrl;
         private String userPrompt;
         private Object outputSchema;
         private String pageComplexity;
         private String detailLevel;
-        private String parseMode;
         private Boolean plainText;
         private List<String> includeTags;
         private List<String> excludeTags;
         private Boolean reduceContent;
-        private Boolean experimental;
         private Map<String, String> headers;
         private Integer maxAge;
         private Boolean stealth;
 
-        /** Required. */
+        public Builder html(String value) {
+            this.html = value;
+            return this;
+        }
+
+        public Builder markdown(String value) {
+            this.markdown = value;
+            return this;
+        }
+
+        public Builder waitFor(Map<String, Object> value) {
+            this.waitFor = value;
+            return this;
+        }
+
+        public Builder actions(List<Map<String, Object>> value) {
+            this.actions = value;
+            return this;
+        }
+
+        public Builder scroll(Map<String, Object> value) {
+            this.scroll = value;
+            return this;
+        }
+
+        public Builder screenshot(Object value) {
+            this.screenshot = value;
+            return this;
+        }
+
         public Builder websiteUrl(String websiteUrl) {
             this.websiteUrl = websiteUrl;
             return this;
@@ -140,12 +189,6 @@ public final class SmartscraperRequest {
             return this;
         }
 
-        /** Cleaner mode: {@code "accurate"} (default) or {@code "speed"}. */
-        public Builder parseMode(String parseMode) {
-            this.parseMode = parseMode;
-            return this;
-        }
-
         /** Return the raw text under {@code result} instead of JSON; bypasses schema validation. */
         public Builder plainText(boolean plainText) {
             this.plainText = plainText;
@@ -165,15 +208,6 @@ public final class SmartscraperRequest {
         /** Trim long content before extraction (tri-state; server default when unset). */
         public Builder reduceContent(boolean reduceContent) {
             this.reduceContent = reduceContent;
-            return this;
-        }
-
-        /**
-         * Opt in to an alternate extraction path that can do better on hard-to-parse pages.
-         * Behavior may change without notice.
-         */
-        public Builder experimental(boolean experimental) {
-            this.experimental = experimental;
             return this;
         }
 
@@ -201,14 +235,19 @@ public final class SmartscraperRequest {
             return this;
         }
 
-        /** Browser-based stealth fetch. +5 credits. */
+        /** Browser-based stealth fetch. */
         public Builder stealth(boolean stealth) {
             this.stealth = stealth;
             return this;
         }
 
         public SmartscraperRequest build() {
-            Objects.requireNonNull(websiteUrl, "websiteUrl is required");
+            if (html == null && markdown == null) Objects.requireNonNull(websiteUrl, "A content source is required");
+            if (html != null && markdown != null) throw new IllegalArgumentException("Choose HTML or Markdown");
+            String content = html != null ? html : markdown;
+            if (content != null && content.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 2097152) {
+                throw new IllegalArgumentException("Supplied content exceeds 2 MiB");
+            }
             Objects.requireNonNull(userPrompt, "userPrompt is required");
             return new SmartscraperRequest(this);
         }

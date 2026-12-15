@@ -1,0 +1,45 @@
+// Generated from openapi.yaml by codegen/generate.py.
+pub struct Api<'a>(&'a Client);
+
+impl Client {
+    pub fn api(&self) -> Api<'_> {
+        Api(self)
+    }
+}
+
+impl Api<'_> {
+{% for op in ops %}
+    /// {{ op.method }} {{ op.path }}
+    pub {{ '' if blocking else 'async ' }}fn {{ op.snake }}(&self{% for p in op.params %}, {{p.var}}: {{ 'Option<' if p.optional else '' }}{{ {'string':'&str','integer':'i64','json':'Value'}[p.typ] }}{{ '>' if p.optional else '' }}{% endfor %}) -> Result<{{ 'Vec<u8>' if op.binary else 'Value' }}> {
+{% for p in op.params if p.kind == 'path' %}
+        transport::validate_id({{ p.var }})?;
+{% endfor %}
+        let path = {{ 'format!("' + op.path + '")' if '{' in op.path else '"' + op.path + '"' }};
+        let request = self.0.0.request(Method::{{op.method}}, &path);
+{% for p in op.query %}
+        let request = request.query(&[("{{p.key}}", {{p.var}})]);
+{% endfor %}
+{% for p in op.headers %}
+        let request = match {{p.var}} {
+            Some(value) => request.header("{{p.key}}", value),
+            None => request,
+        };
+{% endfor %}
+{% if op.optional_body %}
+        let request = match body {
+            Some(value) => request.json(&value),
+            None => request,
+        };
+{% elif op.body %}
+        let request = request.json(&body);
+{% endif %}
+        let bytes = self.0.0.read_bytes(request){{ '' if blocking else '.await' }}?;
+{% if op.binary %}
+        Ok(bytes)
+{% else %}
+        serde_json::from_slice(&bytes).map_err(|e| Error::Decode(e.to_string()))
+{% endif %}
+    }
+
+{% endfor %}
+}

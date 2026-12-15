@@ -12,6 +12,77 @@ import com.fasterxml.jackson.databind.JsonNode;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public final class SmartBrowseRun {
 
+    @JsonProperty("coverage")
+    private String coverage;
+
+    public String getCoverage() {
+        return coverage;
+    }
+
+    @JsonProperty("review_needed")
+    private Boolean reviewNeeded;
+
+    public Boolean getReviewNeeded() {
+        return reviewNeeded;
+    }
+
+    @JsonProperty("stop_reason")
+    private String stopReason;
+
+    public String getStopReason() {
+        return stopReason;
+    }
+
+    @JsonProperty("stopped_at_page")
+    private Integer stoppedAtPage;
+
+    public Integer getStoppedAtPage() {
+        return stoppedAtPage;
+    }
+
+    @JsonProperty("effective_cap")
+    private Integer effectiveCap;
+
+    public Integer getEffectiveCap() {
+        return effectiveCap;
+    }
+
+    @JsonProperty("clamped_by_credits")
+    private Boolean clampedByCredits;
+
+    public Boolean getClampedByCredits() {
+        return clampedByCredits;
+    }
+
+    @JsonProperty("trigger")
+    private String trigger;
+
+    public String getTrigger() {
+        return trigger;
+    }
+
+    @JsonProperty("api_key_id")
+    private Long apiKeyId;
+
+    public Long getApiKeyId() {
+        return apiKeyId;
+    }
+
+    @JsonProperty("schedule_id")
+    private String scheduleId;
+
+    public String getScheduleId() {
+        return scheduleId;
+    }
+
+    @JsonProperty("inputs")
+    private java.util.Map<String, String> inputs;
+
+    public java.util.Map<String, String> getInputs() {
+        return inputs;
+    }
+
+
     @JsonProperty("id")
     private String id;
 

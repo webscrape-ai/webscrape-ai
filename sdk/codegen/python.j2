@@ -1,0 +1,45 @@
+# Generated from openapi.yaml by codegen/generate.py.
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlencode
+
+if TYPE_CHECKING:
+    from .client import Client
+    from .async_client import AsyncClient
+
+
+def _id(value: str) -> str:
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", value):
+        raise ValueError("Expected a resource ID")
+    return value
+
+
+def _query(**params: Any) -> str:
+    query = urlencode({k: v for k, v in params.items() if v is not None})
+    return "?" + query if query else ""
+
+
+{% for mode in ['', 'Async'] %}
+class {{ mode }}Api:
+    def __init__(self, client: {{ mode }}Client) -> None:
+        self._client = client
+{% for op in ops %}
+
+    {{ 'async ' if mode else '' }}def {{ op.snake }}(self{% for p in op.params %}, {{ p.var }}: {{ {'string':'str','integer':'int','json':'dict[str, Any]'}[p.typ] }}{{ ' | None = None' if p.optional else '' }}{% endfor %}) -> {{ 'bytes' if op.binary else 'dict[str, Any]' }}:
+        """{{ op.method }} {{ op.path }}"""
+        path = {{ 'f' if '{' in op.path else '' }}"{% for s in op.segments %}{{ '{_id(' + s[1:-1] + ')}' if s.startswith('{') else s }}{% endfor %}"
+{% if op.query %}
+        path += _query({% for p in op.query %}{{ p.var }}={{ p.var }}{{ ', ' if not loop.last else '' }}{% endfor %})
+{% endif %}
+        return {{ 'await ' if mode else '' }}self._client._send(
+            "{{ op.method }}", path, {{ 'body' if op.body else 'None' }}, single=True{{ ', binary=True' if op.binary else '' }},
+{% for p in op.headers %}
+            extra={"{{ p.key }}": {{ p.var }}} if {{ p.var }} is not None else None,
+{% endfor %}
+        )
+{% endfor %}
+
+
+{% endfor %}

@@ -125,12 +125,36 @@ export async function requestEnvelope<D>(
   }
 }
 
+/** Return the wire response unchanged. Never replay a write on this path. */
+export async function requestRaw<B extends boolean>(
+  cfg: HttpConfig, method: "GET" | "POST" | "DELETE", path: string, body: unknown,
+  binary: B, headers: Record<string, string> = {},
+): Promise<B extends true ? Uint8Array : Record<string, unknown>> {
+  if (binary) headers.Accept = "*/*";
+  const response = await doFetch(cfg, method, cfg.baseUrl + path, body, undefined, headers);
+  if (binary && response.ok) {
+    return new Uint8Array(await response.arrayBuffer()) as B extends true ? Uint8Array : never;
+  }
+  const text = await response.text();
+  let json;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    if (response.ok) throw new TransportError("Invalid JSON response", { retryable: false });
+  }
+  if (!response.ok || json?.status === "error") {
+    throw errorFromResponse(response.status, json, text, response.headers.get("x-request-id") ?? undefined);
+  }
+  return json;
+}
+
 async function doFetch(
   cfg: HttpConfig,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "DELETE",
   url: string,
   body: unknown,
   callSignal: AbortSignal | undefined,
+  extra: Record<string, string> = {},
 ): Promise<Response> {
   const controller = new AbortController();
   let timedOut = false;
@@ -148,6 +172,7 @@ async function doFetch(
   const headers: Record<string, string> = {
     "X-API-Key": cfg.apiKey,
     Accept: "application/json",
+    ...extra,
     // Some non-Node fetch implementations forbid setting User-Agent and will
     // silently drop it — that is fine; we never depend on it being present.
     "User-Agent": cfg.userAgent,

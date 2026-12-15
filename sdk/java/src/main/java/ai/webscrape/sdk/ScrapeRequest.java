@@ -16,14 +16,35 @@ import java.util.Objects;
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public final class ScrapeRequest {
 
+    @JsonProperty("html")
+    private final String html;
+
+    @JsonProperty("markdown")
+    private final String markdown;
+
+    @JsonProperty("wait_for")
+    private final Map<String, Object> waitFor;
+
+    @JsonProperty("actions")
+    private final List<Map<String, Object>> actions;
+
+    @JsonProperty("scroll")
+    private final Map<String, Object> scroll;
+
+    @JsonProperty("screenshot")
+    private final Object screenshot;
+
+    @JsonProperty("format")
+    private final String format;
+
+    @JsonProperty("formats")
+    private final List<String> formats;
+
     @JsonProperty("website_url")
     private final String websiteUrl;
 
     @JsonProperty("clean")
     private final Boolean clean;
-
-    @JsonProperty("parse_mode")
-    private final String parseMode;
 
     @JsonProperty("tag_truncate")
     private final Boolean tagTruncate;
@@ -47,9 +68,16 @@ public final class ScrapeRequest {
     private final Boolean stealth;
 
     private ScrapeRequest(Builder b) {
+        this.html = b.html;
+        this.markdown = b.markdown;
+        this.waitFor = b.waitFor;
+        this.actions = b.actions;
+        this.scroll = b.scroll;
+        this.screenshot = b.screenshot;
+        this.format = b.format;
+        this.formats = b.formats;
         this.websiteUrl = b.websiteUrl;
         this.clean = b.clean;
-        this.parseMode = b.parseMode;
         this.tagTruncate = b.tagTruncate;
         this.extractLinks = b.extractLinks;
         this.includeTags = b.includeTags;
@@ -73,9 +101,16 @@ public final class ScrapeRequest {
 
     /** Fluent builder. */
     public static final class Builder {
+        private String html;
+        private String markdown;
+        private Map<String, Object> waitFor;
+        private List<Map<String, Object>> actions;
+        private Map<String, Object> scroll;
+        private Object screenshot;
+        private String format;
+        private List<String> formats;
         private String websiteUrl;
         private Boolean clean;
-        private String parseMode;
         private Boolean tagTruncate;
         private Boolean extractLinks;
         private List<String> includeTags;
@@ -84,21 +119,54 @@ public final class ScrapeRequest {
         private Integer maxAge;
         private Boolean stealth;
 
-        /** Required. The only content source available to API callers. */
+        public Builder html(String value) {
+            this.html = value;
+            return this;
+        }
+
+        public Builder markdown(String value) {
+            this.markdown = value;
+            return this;
+        }
+
+        public Builder waitFor(Map<String, Object> value) {
+            this.waitFor = value;
+            return this;
+        }
+
+        public Builder actions(List<Map<String, Object>> value) {
+            this.actions = value;
+            return this;
+        }
+
+        public Builder scroll(Map<String, Object> value) {
+            this.scroll = value;
+            return this;
+        }
+
+        public Builder screenshot(Object value) {
+            this.screenshot = value;
+            return this;
+        }
+
+        public Builder format(String value) {
+            this.format = value;
+            return this;
+        }
+
+        public Builder formats(List<String> value) {
+            this.formats = value;
+            return this;
+        }
+
         public Builder websiteUrl(String websiteUrl) {
             this.websiteUrl = websiteUrl;
             return this;
         }
 
-        /** Convert HTML to cleaned markdown. */
+        /** Convert HTML to cleaned HTML. */
         public Builder clean(boolean clean) {
             this.clean = clean;
-            return this;
-        }
-
-        /** Cleaner mode when {@code clean}: {@code "accurate"} (default) or {@code "speed"}. */
-        public Builder parseMode(String parseMode) {
-            this.parseMode = parseMode;
             return this;
         }
 
@@ -147,14 +215,19 @@ public final class ScrapeRequest {
             return this;
         }
 
-        /** Browser-based stealth fetch. +2 credits. */
+        /** Browser-based stealth fetch. */
         public Builder stealth(boolean stealth) {
             this.stealth = stealth;
             return this;
         }
 
         public ScrapeRequest build() {
-            Objects.requireNonNull(websiteUrl, "websiteUrl is required");
+            if (html == null && markdown == null) Objects.requireNonNull(websiteUrl, "A content source is required");
+            if (html != null && markdown != null) throw new IllegalArgumentException("Choose HTML or Markdown");
+            String content = html != null ? html : markdown;
+            if (content != null && content.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 2097152) {
+                throw new IllegalArgumentException("Supplied content exceeds 2 MiB");
+            }
             return new ScrapeRequest(this);
         }
     }

@@ -272,4 +272,35 @@ class ClientTest {
         public String title;
         public int score;
     }
+
+    @Test
+    void suppliedContentAndWarnings() {
+        server.enqueueJson(200, "{\"status\":\"completed\",\"data\":{\"markdown\":\"Hello\",\"warnings\":[{\"code\":\"future\"}]}}");
+        ScrapeData data = client.scrape(ScrapeRequest.builder().html("<p>Hello</p>").format("markdown").build()).getData();
+        assertFalse(server.lastRequest().bodyJson().has("website_url"));
+        assertEquals("Hello", data.getMarkdown());
+        assertEquals("future", data.getWarnings().get(0).get("code").asText());
+        assertThrows(IllegalArgumentException.class,
+                () -> ScrapeRequest.builder().html("é".repeat(1048577)).build());
+    }
+
+    @Test
+    void generatedSessionAndBinary() {
+        server.enqueueJson(201, "{\"status\":\"completed\",\"data\":{\"session_id\":\"bs_1\"}}");
+        JsonNode session = client.api().createBrowseSession("key", Map.of("record", true));
+        assertEquals("bs_1", session.path("data").path("session_id").asText());
+        assertEquals("key", server.lastRequest().header("Idempotency-Key"));
+        server.enqueueJson(200, "BRM1");
+        byte[] bytes = client.api().fetchBrowseRecordingAsync("bs_1", null, 0).join();
+        assertEquals("BRM1", new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
+        assertThrows(IllegalArgumentException.class, () -> client.api().getBrowseSession("../profiles"));
+    }
+
+    @Test
+    void dispatchWithInputsIsSingleAttempt() {
+        server.enqueueJson(502, "{\"status\":\"error\",\"error\":{\"code\":\"service_unavailable\"}}");
+        assertThrows(ServerException.class, () -> client.smartBrowse().run("abc", Map.of("city", "Rome")));
+        assertEquals("Rome", server.lastRequest().bodyJson().get("inputs").get("city").asText());
+        assertEquals(1, server.requestCount());
+    }
 }

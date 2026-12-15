@@ -4,7 +4,7 @@ import ai.webscrape.sdk.WebscrapeClient;
 import ai.webscrape.sdk.WebscrapeResponse;
 
 /**
- * Fetch a page as cleaned markdown.
+ * Fetch a page as cleaned HTML.
  *
  * <pre>
  *   mvn -q -B package

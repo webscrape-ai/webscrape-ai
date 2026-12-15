@@ -1,4 +1,4 @@
-"""Fetch a page as cleaned markdown with outbound links.
+"""Fetch a page as cleaned HTML with outbound links.
 
 Run:  WEBSCRAPE_API_KEY=wsg_live_... python examples/scrape.py
 """
@@ -18,7 +18,7 @@ def main() -> None:
             print(f"request failed: {e.status_code} {e.code} — {e.message}")
             return
 
-        print("=== markdown ===")
+        print("=== HTML ===")
         print(resp.data.html)
         print("=== links ===")
         for link in resp.data.links or []:
