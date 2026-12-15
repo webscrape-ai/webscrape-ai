@@ -40,7 +40,10 @@ fn blocking_scrape_happy_path() {
     assert_eq!(req.method, "POST");
     assert_eq!(req.path, "/scrape");
     assert_eq!(req.header("x-api-key"), Some("wsg_live_test"));
-    assert_eq!(req.header("user-agent"), Some("webscrape-ai-rust/0.1.0"));
+    assert_eq!(
+        req.header("user-agent"),
+        Some(concat!("webscrape-ai-rust/", env!("CARGO_PKG_VERSION")))
+    );
 }
 
 #[test]

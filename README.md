@@ -54,6 +54,8 @@ After updating the public spec, regenerate the methods and review changes to typ
 helpers and examples. CI checks the generated files, compares typed field names with schemas
 and runs each language suite. Add support for new parameter or content types in
 [codegen](sdk/codegen/) before regenerating. The generator runs only during development.
-Registry releases use separate tag workflows.
+To prepare a release, run `bash scripts/release-pr.sh X.Y.Z` from a clean checkout.
+Review the [release process](RELEASING.md) before merging. A release PR triggers publication
+after checks pass. Ordinary SDK and OpenAPI updates leave package versions unchanged.
 
 [MIT license](LICENSE)

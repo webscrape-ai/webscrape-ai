@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from importlib.metadata import version
 
 import webscrape_ai as ws
 from webscrape_ai.models import ScrapeResponse, SmartBrowseUsageData, RunStatus
@@ -85,4 +86,4 @@ def test_response_models_are_frozen():
 
 
 def test_version_single_source():
-    assert ws.__version__ == "0.1.0"
+    assert ws.__version__ == version("webscrape-ai")

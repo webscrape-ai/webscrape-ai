@@ -9,8 +9,4 @@ describe("version", () => {
     const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { version: string };
     expect(VERSION).toBe(pkg.version);
   });
-
-  it("is 0.1.0", () => {
-    expect(VERSION).toBe("0.1.0");
-  });
 });

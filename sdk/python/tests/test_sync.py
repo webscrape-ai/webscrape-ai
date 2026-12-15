@@ -41,7 +41,7 @@ def test_scrape_happy_path():
     assert req.method == "POST"
     assert req.url.path == "/v1/scrape"
     assert req.headers["X-API-Key"] == API_KEY
-    assert req.headers["User-Agent"] == "webscrape-ai-python/0.1.0"
+    assert req.headers["User-Agent"] == f"webscrape-ai-python/{ws.__version__}"
     assert req.headers["content-type"].startswith("application/json")
     assert cap.body() == {"website_url": "https://example.com", "clean": True}
 

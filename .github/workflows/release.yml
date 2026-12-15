@@ -1,0 +1,81 @@
+name: Release SDKs
+on:
+  pull_request:
+    branches: [main]
+    types: [closed]
+    paths: [sdk/VERSION]
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    if: >-
+      github.event.pull_request.merged &&
+      github.repository == 'webscrape-ai/webscrape-ai' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.head_ref, 'release/sdk-')
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      targets: ${{ steps.plan.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          MERGED: ${{ github.event.pull_request.merge_commit_sha }}
+          JAVA: ${{ vars.MAVEN_CENTRAL_ENABLED }}
+        run: |
+          test "$GITHUB_SHA" = "$MERGED"
+          previous=$(git show "$MERGED^1:sdk/VERSION")
+          version=$(python3 sdk/release.py --after "$previous")
+          test "$GITHUB_HEAD_REF" = "release/sdk-$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          targets='["python","node","rust","go"]'
+          if [[ "$JAVA" == true ]]; then
+            targets=$(jq -c '. + ["java"]' <<<"$targets")
+          fi
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+          echo "Releasing $version from $MERGED to $targets" >> "$GITHUB_STEP_SUMMARY"
+
+  verify:
+    needs: plan
+    uses: ./.github/workflows/check.yml
+
+  dispatch:
+    needs: [plan, verify]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ${{ fromJSON(needs.plan.outputs.targets) }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Tag the tested commit and start the publisher
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          LANGUAGE: ${{ matrix.language }}
+        run: |
+          tag="$LANGUAGE-v$VERSION"
+          if [[ "$LANGUAGE" == go ]]; then tag="sdk/go/v$VERSION"; fi
+          # A retry may reuse an existing tag only at the same commit.
+          existing=$(git ls-remote origin "refs/tags/$tag" | cut -f1)
+          if [[ -z "$existing" ]]; then
+            git push origin "$GITHUB_SHA:refs/tags/$tag"
+          elif [[ "$existing" != "$GITHUB_SHA" ]]; then
+            echo "::error::Refusing to move $tag"
+            exit 1
+          fi
+          # Tags pushed by GITHUB_TOKEN don't trigger push workflows.
+          url=$(gh api --method POST \
+            -H 'X-GitHub-Api-Version: 2022-11-28' \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/publish-$LANGUAGE.yml/dispatches" \
+            -f ref="$tag" -F return_run_details=true --jq '.html_url')
+          echo "[$LANGUAGE publisher for $tag]($url)" >> "$GITHUB_STEP_SUMMARY"

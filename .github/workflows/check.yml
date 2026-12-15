@@ -1,20 +1,34 @@
 name: SDK checks
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
 permissions:
   contents: read
 jobs:
   generate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: "1.25"
           cache: false
       - run: python3 -m pip install -r sdk/codegen/requirements.txt
+      - run: python3 sdk/release.py
+      - name: Check release branch against the proposed version
+        if: github.event_name == 'pull_request' && github.event.action != 'closed' && startsWith(github.head_ref, 'release/sdk-')
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          version=$(python3 sdk/release.py --after "$(git show "$BASE_SHA:sdk/VERSION")")
+          test "$GITHUB_HEAD_REF" = "release/sdk-$version"
+      - run: python3 -m unittest discover -s sdk -p test_release.py
       - run: make -C sdk check-generated
   test:
     runs-on: ubuntu-latest
@@ -23,13 +37,13 @@ jobs:
       matrix:
         language: [go, python, node, rust, java]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
         if: matrix.language == 'go'
         with:
           go-version: "1.22"
           cache: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         if: matrix.language == 'python'
         with:
           python-version: "3.12"
@@ -37,11 +51,11 @@ jobs:
         if: matrix.language == 'node'
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         if: matrix.language == 'node'
         with:
           node-version: 22
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         if: matrix.language == 'java'
         with:
           distribution: temurin
@@ -49,3 +63,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         if: matrix.language == 'rust'
       - run: make -C sdk ${{ matrix.language }}
+      - name: Verify package builds without publishing
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/sdk-')
+        env:
+          LANGUAGE: ${{ matrix.language }}
+        run: |
+          cd "sdk/$LANGUAGE"
+          case "$LANGUAGE" in
+            python) .venv/bin/pip install build && .venv/bin/python -m build ;;
+            node) npm pack --ignore-scripts ;;
+            rust) cargo package --locked ;;
+            java) mvn -B -Prelease -Dgpg.skip=true -DskipTests verify ;;
+          esac

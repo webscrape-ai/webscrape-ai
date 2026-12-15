@@ -65,11 +65,8 @@ func mustJSON(t *testing.T, w http.ResponseWriter, status int, body string) {
 }
 
 func TestUserAgentConstant(t *testing.T) {
-	if userAgent != "webscrape-ai-go/0.1.0" {
-		t.Fatalf("userAgent = %q, want webscrape-ai-go/0.1.0", userAgent)
-	}
-	if Version != "0.1.0" {
-		t.Fatalf("Version = %q, want 0.1.0", Version)
+	if Version == "" || userAgent != "webscrape-ai-go/"+Version {
+		t.Fatalf("unexpected user agent %q for version %q", userAgent, Version)
 	}
 }
 
@@ -102,7 +99,7 @@ func TestScrapeHappyPath(t *testing.T) {
 	if got := header.Get("X-API-Key"); got != "wsg_live_testkey" {
 		t.Errorf("X-API-Key = %q", got)
 	}
-	if got := header.Get("User-Agent"); got != "webscrape-ai-go/0.1.0" {
+	if got := header.Get("User-Agent"); got != "webscrape-ai-go/"+Version {
 		t.Errorf("User-Agent = %q", got)
 	}
 	if got := header.Get("Content-Type"); got != "application/json" {

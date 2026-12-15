@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Webscrape } from "../src";
+import { VERSION, Webscrape } from "../src";
 import { completedEnvelope, mockFetch } from "./helpers";
 
 const API_KEY = "wsg_live_0123456789abcdefghijklmnopqrstuv";
@@ -34,7 +34,7 @@ describe("endpoint happy paths", () => {
     expect(call.method).toBe("POST");
     expect(pathOf(call.url)).toBe("/v1/scrape");
     expect(call.headers["x-api-key"]).toBe(API_KEY);
-    expect(call.headers["user-agent"]).toBe("webscrape-ai-node/0.1.0");
+    expect(call.headers["user-agent"]).toBe(`webscrape-ai-node/${VERSION}`);
     expect(call.headers["content-type"]).toBe("application/json");
     expect(call.headers["accept"]).toBe("application/json");
     expect(call.body).toEqual({ website_url: "https://example.com", clean: true });

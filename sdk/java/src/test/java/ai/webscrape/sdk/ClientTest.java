@@ -56,7 +56,8 @@ class ClientTest {
         assertEquals("POST", req.method);
         assertEquals("/v1/scrape", req.path);
         assertEquals("wsg_live_testkey000000000000000000000", req.header("X-API-Key"));
-        assertEquals("webscrape-ai-java/0.1.0", req.header("User-Agent"));
+        assertTrue(Version.VERSION.matches("[0-9]+[.][0-9]+[.][0-9]+"));
+        assertEquals("webscrape-ai-java/" + Version.VERSION, req.header("User-Agent"));
         assertEquals("application/json", req.header("Content-Type"));
         assertEquals("https://example.com", req.bodyJson().get("website_url").asText());
         assertTrue(req.bodyJson().get("clean").asBoolean());

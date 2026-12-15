@@ -1,52 +1,36 @@
 name: Publish Node SDK to npm
-
-# Publishes sdk/node to npm as `webscrape-ai`, with build provenance.
-#
-# Requires one repo secret:
-#   NPM_TOKEN - an npm Granular Access Token with "Read and write" on the
-#               webscrape-ai package (or All packages). "Bypass 2FA" must be
-#               enabled so CI can publish non-interactively.
-#
-# Trigger by pushing a tag like `node-v0.1.0`, or run manually from the
-# Actions tab. Bump the version in package.json AND src/version.ts first
-# (a test keeps them in sync).
-
-on:
-  push:
-    tags:
-      - "node-v*"
-  workflow_dispatch:
-
-permissions: {}
+on: workflow_dispatch
+permissions:
+  contents: read
+  id-token: write
+concurrency: publish-node-${{ github.ref }}
 
 jobs:
   publish:
-    name: Build and publish
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'node-v')
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write # required for npm provenance
-    defaults:
-      run:
-        working-directory: sdk/node
+    environment: npm
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 sdk/release.py --tag node "$GITHUB_REF_NAME"
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 10
-
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 24
           registry-url: https://registry.npmjs.org
-
-      - run: pnpm install --frozen-lockfile
-
-      - run: pnpm test
-
-      # `prepublishOnly` rebuilds dist/ during publish; --provenance needs the
-      # id-token permission above and a public repo.
-      - run: npm publish --provenance --access public
+          package-manager-cache: false
+      - name: Build package without registry credentials
+        working-directory: sdk/node
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          npm pack --ignore-scripts
+      - name: Publish the built archive
+        working-directory: sdk/node
+        run: npm publish ./*.tgz --ignore-scripts --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
