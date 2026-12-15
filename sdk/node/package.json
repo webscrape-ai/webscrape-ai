@@ -1,6 +1,6 @@
 {
   "name": "webscrape-ai",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Official Node/TypeScript SDK for the webscrape.ai API",
   "license": "MIT",
   "author": "webscrape.ai",

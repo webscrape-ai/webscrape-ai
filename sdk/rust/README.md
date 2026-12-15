@@ -18,14 +18,14 @@ Full API docs: <https://webscrape.ai/docs>.
 
 ```toml
 [dependencies]
-webscrape-ai = "0.1"
+webscrape-ai = "0.2"
 tokio = { version = "1", features = ["full"] }
 ```
 
 Enable the synchronous client with the `blocking` feature:
 
 ```toml
-webscrape-ai = { version = "0.1", features = ["blocking"] }
+webscrape-ai = { version = "0.2", features = ["blocking"] }
 ```
 
 ## Current API

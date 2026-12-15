@@ -16,14 +16,14 @@ Maven:
 <dependency>
   <groupId>ai.webscrape</groupId>
   <artifactId>webscrape-sdk</artifactId>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
 </dependency>
 ```
 
 Gradle:
 
 ```groovy
-implementation "ai.webscrape:webscrape-sdk:0.1.0"
+implementation "ai.webscrape:webscrape-sdk:0.2.0"
 ```
 
 ## Current API
