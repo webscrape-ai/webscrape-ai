@@ -137,7 +137,14 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "402": { $ref: "#/components/responses/PaymentRequired" }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { $ref: "#/components/responses/Conflict" }
+        "409":
+          description: |
+            A pending account deletion prevents submission. If the code is
+            `settlement_unconfirmed`, extraction finished but the charge is
+            unknown. Do not retry. Contact support with the request ID.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnvelopeError" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/InternalError" }
@@ -964,6 +971,7 @@ components:
         - forbidden
         - not_found
         - conflict
+        - settlement_unconfirmed
         - downloads_unavailable
         - account_deletion_pending
         - validation_failed
