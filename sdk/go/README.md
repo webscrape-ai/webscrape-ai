@@ -24,6 +24,27 @@ import webscrape "github.com/webscrape-ai/webscrape-ai/sdk/go"
 
 Requires Go 1.22 or newer.
 
+## Check a table without an API key
+
+In the [sample ledger](examples/table/ledger.html), Riga shipped 406 units.
+The empty **In** cell keeps the quantity under **Out**. Run the example
+from the repository root with Go 1.22 or newer.
+
+```bash
+cd sdk/go
+go run ./examples/table
+```
+
+The example reads [saved Markdown](examples/table/saved.md) locally, checks
+the headings and the Riga row, and prints `OK — Riga shipped 406 units. In is blank.`
+It makes no API request, even if you already have a key.
+
+To convert the original HTML, set [`WEBSCRAPE_API_KEY`](#authentication)
+and run `go run ./examples/table -live` from `sdk/go`. This sends the ledger to
+Scrape and costs [one credit on success](https://webscrape.ai/docs/concepts/credits).
+The [code](examples/table/main.go) checks this ledger only.
+The [full study](https://webscrape.ai/blog/html-table-to-markdown) covers grouped headings and escaped pipes.
+
 ## Current API
 
 Use `client.API.GetBrowseUsage(ctx)` to check Browse limits for free.
@@ -188,8 +209,8 @@ backoff with full jitter (base 1s, cap 30s) and honoring `Retry-After`.
 
 ## Examples
 
-Runnable programs under [`examples/`](examples/) read `WEBSCRAPE_API_KEY` from
-the environment:
+The following [examples](examples/) make live requests with `WEBSCRAPE_API_KEY` from
+the environment.
 
 ```bash
 WEBSCRAPE_API_KEY=wsg_live_... go run ./examples/scrape

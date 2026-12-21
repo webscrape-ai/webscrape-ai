@@ -4,6 +4,8 @@
 // [Client.SmartScraper], and the SmartBrowse recipe-replay endpoints exposed
 // through [Client.SmartBrowse].
 //
+// To try a saved conversion without an API key, run the [table example].
+//
 // # Construction
 //
 // Create a client with [New] and functional options. With no WithAPIKey
@@ -36,4 +38,6 @@
 // friends still works. The SmartBrowse wait helpers additionally return
 // *[RunFailedError] (wrapping [ErrRunFailed]) and *[WaitTimeoutError] (wrapping
 // [ErrWaitTimeout]).
+//
+// [table example]: https://github.com/webscrape-ai/webscrape-ai/blob/main/sdk/go/README.md#check-a-table-without-an-api-key
 package webscrape
