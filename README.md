@@ -11,66 +11,85 @@ browser with the [webscrape.ai API](https://webscrape.ai/docs).
 | Rust | [webscrape-ai](https://crates.io/crates/webscrape-ai) | [Rust](sdk/rust/) |
 | Java | `ai.webscrape:webscrape-sdk` | [Java](sdk/java/) |
 
-## Convert an HTML table to Markdown
+## Turn a page into JSON
 
-Riga shipped 406 units. The empty **In** cell keeps that number under **Out**.
+Describe the data you want and give it a schema. This example extracts book titles
+and prices in pounds from the first catalog page of
+[Books to Scrape](https://books.toscrape.com), a public practice site.
 
-| Depot | In | Out |
-| --- | ---: | ---: |
-| Oslo | 134 | 227 |
-| Riga | | 406 |
-
-[Check the saved result in Go](sdk/go/README.md#check-a-table-without-an-api-key) or try the Python comparison below. Neither requires an API key.
-
-<details>
-<summary>Compare two saved conversions in Python</summary>
-
-[Download the sample tables](https://webscrape.ai/research/table-conversion.zip)
-and run this Python 3 example in the folder containing the ZIP. It reads the
-same ledger before and after the [table fix](https://webscrape.ai/blog/html-table-to-markdown).
+Install the SDK with `python -m pip install webscrape-ai` (Python 3.10+) and set
+`WEBSCRAPE_API_KEY` to a [dashboard key](https://webscrape.ai/app/api-keys).
 
 ```python
-from zipfile import ZipFile
+import json
 
-with ZipFile("table-conversion.zip") as tables:
-    for version in ("before", "after"):
-        page = tables.read(f"{version}/02-blank.md").decode("utf-8")
-        row = next(line for line in page.splitlines() if line.startswith("| Riga |"))
-        print(version, row)
+from webscrape_ai import Client
+
+schema = {
+    "type": "object",
+    "properties": {
+        "books": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "price": {"type": "number"},
+                },
+                "required": ["title", "price"],
+            },
+        }
+    },
+    "required": ["books"],
+}
+
+with Client() as client:
+    response = client.smartscraper(
+        website_url="https://books.toscrape.com",
+        user_prompt="Extract every book with its title and price in pounds.",
+        output_schema=schema,
+    )
+
+print(json.dumps({"books": response.data.result["books"][:3]}, indent=2))
 ```
 
-```text
-before | Riga | 406 |  |
-after | Riga |  | 406 |
+The snippet prints the first three books:
+
+```json
+{
+  "books": [
+    {
+      "title": "A Light in the Attic",
+      "price": 51.77
+    },
+    {
+      "title": "Tipping the Velvet",
+      "price": 53.74
+    },
+    {
+      "title": "Soumission",
+      "price": 50.1
+    }
+  ]
+}
 ```
 
-The first conversion lost the blank cell and put the shipment under **In**.
+This [SmartScraper](https://webscrape.ai/docs/features/smartscraper) request costs
+[five credits on success](https://webscrape.ai/docs/concepts/credits).
 
-</details>
+### Get the page as Markdown
 
-### Run a live request
-
-Install the SDK with `python -m pip install webscrape-ai` (Python 3.10+).
-Set `WEBSCRAPE_API_KEY` to a [dashboard key](https://webscrape.ai/app/api-keys).
-This [Scrape](https://webscrape.ai/docs/features/scrape) request costs
-[one credit on success](https://webscrape.ai/docs/concepts/credits).
+To read the whole page, use [Scrape](https://webscrape.ai/docs/features/scrape).
+It costs one credit on success.
 
 ```python
 from webscrape_ai import Client
 
-html = """<table>
-<tr><th>Depot</th><th>In</th><th>Out</th></tr>
-<tr><td>Oslo</td><td>134</td><td>227</td></tr>
-<tr><td>Riga</td><td></td><td>406</td></tr>
-</table>"""
+with Client() as client:
+    response = client.scrape(website_url="https://books.toscrape.com", format="markdown")
 
-with Client(max_retries=0) as client:
-    response = client.scrape(html=html, format="markdown")
-    print(response.data.markdown)
+print(response.data.markdown)
 ```
-
-Look for `| Riga |  | 406 |` in the output. To convert a web page, replace
-`html=html` with `website_url="https://example.com"`.
 
 ## Choose a method
 
