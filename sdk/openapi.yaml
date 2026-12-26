@@ -51,7 +51,9 @@ paths:
       description: |
         Fetch a URL or send HTML or Markdown. Use `formats` for multiple outputs.
         A successful request costs 1 credit, or 5 with stealth, browser controls
-        or a screenshot.
+        or a screenshot. Blocked pages return HTTP 422 with `page_blocked`,
+        no page or screenshot, and no charge. Repeated unsuccessful runs can
+        trigger a temporary slowdown (HTTP 429 with `Retry-After`).
       requestBody:
         required: true
         content:
@@ -100,8 +102,17 @@ paths:
       summary: Structured extraction with JSON-schema validation
       description: |
         Extract JSON from a URL, HTML or Markdown with `user_prompt`. Add
-        `output_schema` to define the fields. A successful request costs 5
-        credits, or 10 with stealth, browser controls or a screenshot.
+        `output_schema` to define the fields. The usual cost is 5 credits,
+        or 10 with stealth, browser controls or a screenshot.
+
+        Blocked pages return HTTP 422 with `page_blocked` and cost nothing.
+        When no requested values are found, the request completes with a
+        blank result and a `no_data_found` warning. This costs zero credits,
+        including with stealth or a cached page. The usual charge applies
+        if you supply HTML or Markdown, request a screenshot or use browser
+        controls. An empty list confirmed by the page is a regular result.
+        Repeated unsuccessful runs can trigger a temporary slowdown
+        (HTTP 429 with `Retry-After`).
       requestBody:
         required: true
         content:
@@ -975,6 +986,7 @@ components:
         - downloads_unavailable
         - account_deletion_pending
         - validation_failed
+        - page_blocked
         - rate_limited
         - internal_error
         - service_unavailable
@@ -1469,6 +1481,9 @@ components:
             * `no_data_found`: none of the requested values were found on
               the page. Check that the URL shows the data and that
               `user_prompt` describes it.
+            * `possible_field_mismatch`: a value appears under a
+              competing label or in another record on the page. Check the
+              field at `path` against the source. The value stays unchanged.
             * `value_corrected`: a link in `result` was corrected to the
               one matching link on the page. One per field; carries
               `path`. Links in `result` are absolute, resolved against
@@ -1501,10 +1516,12 @@ components:
         path:
           type: string
           description: |
-            `list_possibly_incomplete`, `value_not_found` and
-            `value_corrected`. Where the list or field sits in `result`, as dot-separated keys (`jobs`,
-            `data.items`), with `[]` for the items of a list
-            (`jobs[].salary`); empty when `result` is the list itself.
+            Location within `result`. For a field in a list,
+            `possible_field_mismatch` uses a zero-based index such as `jobs[0].title`
+            or `[0].city` for a root list. The `value_not_found` and
+            `value_corrected` warnings group items under paths such as
+            `jobs[].salary`. For `list_possibly_incomplete`, the path names
+            the list (`data.items`) or is empty for a root list.
           example: jobs
         returned:
           type: integer
@@ -1766,7 +1783,14 @@ components:
           description: Extraction id. Distinct from the envelope's `request_id`.
         result:
           description: |
-            The extracted output.
+            The extracted output. With `no_data_found`, a schema returns
+            only its top-level fields (arrays become `[]`, other fields
+            become `null`) or `[]` for a root array. Without a schema only
+            field names present verbatim in the prompt can remain, each
+            with a null value. Plain text returns an empty string. Zero
+            and false both count as values.
+
+            For other results:
 
               * When `output_schema` is supplied → a JSON object that
                 matches the schema. A field the page doesn't show is
@@ -3031,9 +3055,9 @@ components:
 
     ValidationFailed:
       description: |
-        The request was accepted but extraction failed logically — the
-        output didn't match the requested schema after one repair
-        attempt, or the extraction itself errored.
+        `validation_failed` indicates invalid input or an extraction
+        failure. `page_blocked` means the site blocked access to the
+        page. No credits are charged, even for a requested screenshot.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/EnvelopeError" }
@@ -3046,17 +3070,36 @@ components:
 
     RateLimited:
       description: |
-        Per-plan throttle exceeded. `error.details.reason` distinguishes
-        the cause:
+        A plan limit or automatic slowdown prevented dispatch. Check
+        `error.details.reason` before retrying.
+
+          * `site_slowed` applies to recent runs on the same site across
+            your API keys.
+          * `account_slowed` limits browser runs across sites without a
+            recent record of success. Both slowdowns are free and include
+            `site` and `retry_after_seconds` in `error.details`.
 
           * `rate_limit_per_min`     — too many requests per minute.
           * `max_concurrent_requests` — too many in-flight at once.
           * `sb_runs_per_month`       — SmartBrowse run quota for the
                                         rolling 30-day window.
+      headers:
+        Retry-After:
+          description: Seconds to wait when an automatic slowdown applies.
+          schema: { type: integer, minimum: 1 }
       content:
         application/json:
           schema: { $ref: "#/components/schemas/EnvelopeError" }
           examples:
+            site_slowed:
+              summary: Temporary slowdown after repeated unsuccessful runs
+              value:
+                status: error
+                error:
+                  code: rate_limited
+                  message: "Most recent runs on example.com returned no data, so we've slowed it down. Try again in 42 seconds."
+                  details: { reason: site_slowed, site: example.com, retry_after_seconds: 42 }
+                request_id: "req_aB3xY9Kp"
             rate_per_min:
               summary: Request rate exceeds plan
               value:
