@@ -51,7 +51,9 @@ paths:
       description: |
         Fetch a URL or send HTML or Markdown. Use `formats` for multiple outputs.
         A successful request costs 1 credit, or 5 with stealth, browser controls
-        or a screenshot.
+        or a screenshot. Blocked pages return HTTP 422 with `page_blocked`,
+        no page or screenshot, and no charge. Repeated unsuccessful runs can
+        trigger a temporary slowdown (HTTP 429 with `Retry-After`).
       requestBody:
         required: true
         content:
@@ -87,7 +89,16 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "402": { $ref: "#/components/responses/PaymentRequired" }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { $ref: "#/components/responses/Conflict" }
+        "409":
+          description: |
+            A pending account deletion prevents submission. If the code is
+            `settlement_unconfirmed`, execution finished. A failure before
+            commit means no charge was made. If commit cannot be confirmed,
+            the charge is unknown. In either case, do not retry. Contact
+            support with the request ID.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EnvelopeError" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/InternalError" }
@@ -100,8 +111,17 @@ paths:
       summary: Structured extraction with JSON-schema validation
       description: |
         Extract JSON from a URL, HTML or Markdown with `user_prompt`. Add
-        `output_schema` to define the fields. A successful request costs 5
-        credits, or 10 with stealth, browser controls or a screenshot.
+        `output_schema` to define the fields. The usual cost is 5 credits,
+        or 10 with stealth, browser controls or a screenshot.
+
+        Blocked pages return HTTP 422 with `page_blocked` and cost nothing.
+        When no requested values are found, the request completes with a
+        blank result and a `no_data_found` warning. This costs zero credits,
+        including with stealth or a cached page. The usual charge applies
+        if you supply HTML or Markdown, request a screenshot or use browser
+        controls. An empty list confirmed by the page is a regular result.
+        Repeated unsuccessful runs can trigger a temporary slowdown
+        (HTTP 429 with `Retry-After`).
       requestBody:
         required: true
         content:
@@ -140,8 +160,10 @@ paths:
         "409":
           description: |
             A pending account deletion prevents submission. If the code is
-            `settlement_unconfirmed`, extraction finished but the charge is
-            unknown. Do not retry. Contact support with the request ID.
+            `settlement_unconfirmed`, execution finished. A failure before
+            commit means no charge was made. If commit cannot be confirmed,
+            the charge is unknown. In either case, do not retry. Contact
+            support with the request ID.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/EnvelopeError" }
@@ -245,8 +267,9 @@ paths:
       summary: Dispatch a SmartBrowse run
       description: |
         Replay a saved recipe with optional `inputs`. Poll `data.poll_url` for
-        results. Each POST can start a paid run. Check run history before retrying
-        a lost response. Completed runs cost 4 credits per retained listing page
+        results. Each POST can start a paid run. Do not replay a lost
+        request automatically. Match it to run history and resume polling by ID.
+        Contact support if the result is unclear. Completed runs cost 4 credits per retained listing page
         or distinct profile with data. Failed and cancelled runs cost zero.
       parameters:
         - name: id
@@ -357,6 +380,9 @@ paths:
           description: |
             Retrying with the same key and the same body returns the same
             session. The same key with a different body returns `409`.
+            Never automatically replay an unconfirmed activation. If the
+            original key is available, a same-key lookup with the original
+            body can recover a committed session without a second debit.
           schema: { type: string, example: "2f9a1c7e-0b8d-4a1e-9c3f-6d2b7e5a4c10" }
       requestBody:
         required: false
@@ -395,7 +421,10 @@ paths:
                   session_id: bs_9fK2Qw7rX1mPzL0aVb3Ncg
                   status: provisioning
         "201":
-          description: Browser provisioned and waiting for your connection.
+          description: |
+            Browser provisioned and waiting for your connection. Credits used
+            reports whole credits debited by this request, including any
+            fractional carry crossing a whole credit. Replays charge zero.
           content:
             application/json:
               schema:
@@ -420,8 +449,9 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
           description: |
-            The request conflicts with the current state. Nothing is started
-            or charged.
+            For `settlement_unconfirmed`, activation and payment could not
+            be confirmed. Do not retry. Contact support with the request ID.
+            A session can also close immediately after paid activation.
 
             - `recording_unavailable`: recording is unavailable for a new session.
             - `downloads_unavailable`: download capture is unavailable for a new session.
@@ -430,12 +460,15 @@ paths:
             - `conflict`, with `device` and a `profile`: the profile keeps the
               device it was first used with (use that device, or omit
               `device`); or the profile's device is being set by its current
-              `read_write` session (retry when that session ends, or omit
+              `read_write` session (wait until that session ends, or omit
               `device`); or the profile does not have a device yet (start a
               `read_write` session with `device` to set it, or omit `device`).
             - `profile_in_use`: another `read_write` session is using the
               profile.
-            - `session_closed`: the session was closed while it was starting.
+            - `session_closed`: a close won before activation, or the session
+              closed immediately after activation. In the latter case
+              `details.activated` is true and details include the session ID,
+              whole credits debited and balance at activation.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/EnvelopeError" }
@@ -444,7 +477,8 @@ paths:
         "502":
           description: |
             The browser could not be started, for example with the requested
-            `device`. Retry shortly.
+            `device`. A proxy can also return 502 after activation. Check
+            your sessions and receipt before starting another browser.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/EnvelopeError" }
@@ -619,8 +653,8 @@ paths:
             The session cannot be connected to right now. `error.code` says
             why:
 
-              * `browse_session_not_ready` — it is still starting; retry in a
-                moment.
+              * `browse_session_not_ready` — check session status and explicitly
+                request a new URL once the session is ready.
               * `browse_session_ended`     — it has ended; `error.details.status`
                 carries its final status. Create a new session.
           content:
@@ -672,8 +706,8 @@ paths:
         "403": {description: Access denied.}
         "404": {$ref: "#/components/responses/NotFound"}
         "409": {description: view_unavailable when live view is disabled. session_not_watchable until the first customer connection or when the session ends. Watching during keep-alive is supported.}
-        "502": {description: A temporary session status error. Retry the request.}
-        "429": {description: Retry after the rate limit window.}
+        "502": {description: A temporary session status error. Check session status before explicitly requesting a new URL. Do not replay automatically.}
+        "429": {description: Wait for the rate limit window to end before requesting a fresh URL.}
 
   /browse/sessions/{id}/recording:
     get:
@@ -828,7 +862,7 @@ paths:
 
         A session takes a moment to finish settling after `browser.close()`
         returns, so a delete issued immediately afterwards can still see it as
-        in use. Retry, or delete once the session reports `completed`.
+        in use. Wait for the session to report `completed` before deleting.
       parameters:
         - name: id
           in: path
@@ -975,6 +1009,7 @@ components:
         - downloads_unavailable
         - account_deletion_pending
         - validation_failed
+        - page_blocked
         - rate_limited
         - internal_error
         - service_unavailable
@@ -1469,6 +1504,9 @@ components:
             * `no_data_found`: none of the requested values were found on
               the page. Check that the URL shows the data and that
               `user_prompt` describes it.
+            * `possible_field_mismatch`: a value appears under a
+              competing label or in another record on the page. Check the
+              field at `path` against the source. The value stays unchanged.
             * `value_corrected`: a link in `result` was corrected to the
               one matching link on the page. One per field; carries
               `path`. Links in `result` are absolute, resolved against
@@ -1501,10 +1539,12 @@ components:
         path:
           type: string
           description: |
-            `list_possibly_incomplete`, `value_not_found` and
-            `value_corrected`. Where the list or field sits in `result`, as dot-separated keys (`jobs`,
-            `data.items`), with `[]` for the items of a list
-            (`jobs[].salary`); empty when `result` is the list itself.
+            Location within `result`. For a field in a list,
+            `possible_field_mismatch` uses a zero-based index such as `jobs[0].title`
+            or `[0].city` for a root list. The `value_not_found` and
+            `value_corrected` warnings group items under paths such as
+            `jobs[].salary`. For `list_possibly_incomplete`, the path names
+            the list (`data.items`) or is empty for a root list.
           example: jobs
         returned:
           type: integer
@@ -1766,7 +1806,14 @@ components:
           description: Extraction id. Distinct from the envelope's `request_id`.
         result:
           description: |
-            The extracted output.
+            The extracted output. With `no_data_found`, a schema returns
+            only its top-level fields (arrays become `[]`, other fields
+            become `null`) or `[]` for a root array. Without a schema only
+            field names present verbatim in the prompt can remain, each
+            with a null value. Plain text returns an empty string. Zero
+            and false both count as values.
+
+            For other results:
 
               * When `output_schema` is supplied → a JSON object that
                 matches the schema. A field the page doesn't show is
@@ -2378,7 +2425,8 @@ components:
             its saved sign-ins are replayed on that device. A request for a
             different device returns `409` in either profile mode. When you
             name a device, the browser starts on it: if it cannot, the request
-            returns `502` and can be retried.
+            returns `502`. Do not replay automatically. Check session history
+            and the receipt before requesting another billable session.
         idle_timeout_min:
           type: integer
           description: |
@@ -2741,7 +2789,8 @@ components:
 
         `profile_restore_failed` — the stored state could not be loaded into the
         browser, so the session ran signed out and saved nothing. The stored
-        state is untouched. Retry the run.
+        state is untouched. Check the session and receipt before starting
+        another billable session. Do not replay automatically.
       enum:
         - profile_context_mismatch
         - profile_ambiguous_contexts
@@ -3031,9 +3080,9 @@ components:
 
     ValidationFailed:
       description: |
-        The request was accepted but extraction failed logically — the
-        output didn't match the requested schema after one repair
-        attempt, or the extraction itself errored.
+        `validation_failed` indicates invalid input or an extraction
+        failure. `page_blocked` means the site blocked access to the
+        page. No credits are charged, even for a requested screenshot.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/EnvelopeError" }
@@ -3046,17 +3095,36 @@ components:
 
     RateLimited:
       description: |
-        Per-plan throttle exceeded. `error.details.reason` distinguishes
-        the cause:
+        A plan limit or automatic slowdown prevented dispatch. Check
+        `error.details.reason` and respect `Retry-After`. Do not replay writes automatically.
+
+          * `site_slowed` applies to recent runs on the same site across
+            your API keys.
+          * `account_slowed` limits browser runs across sites without a
+            recent record of success. Both slowdowns are free and include
+            `site` and `retry_after_seconds` in `error.details`.
 
           * `rate_limit_per_min`     — too many requests per minute.
           * `max_concurrent_requests` — too many in-flight at once.
           * `sb_runs_per_month`       — SmartBrowse run quota for the
                                         rolling 30-day window.
+      headers:
+        Retry-After:
+          description: Seconds to wait when an automatic slowdown applies.
+          schema: { type: integer, minimum: 1 }
       content:
         application/json:
           schema: { $ref: "#/components/schemas/EnvelopeError" }
           examples:
+            site_slowed:
+              summary: Temporary slowdown after repeated unsuccessful runs
+              value:
+                status: error
+                error:
+                  code: rate_limited
+                  message: "Most recent runs on example.com returned no data, so we've slowed it down. Try again in 42 seconds."
+                  details: { reason: site_slowed, site: example.com, retry_after_seconds: 42 }
+                request_id: "req_aB3xY9Kp"
             rate_per_min:
               summary: Request rate exceeds plan
               value:
@@ -3109,7 +3177,10 @@ components:
             request_id: "req_aB3xY9Kp"
 
     BrowseBusy:
-      description: Cloud-browser capacity is temporarily full. Retry shortly.
+      description: |
+        A `browse_busy` response indicates a capacity limit. An intermediary
+        503 can leave activation uncertain. Check session history before
+        starting another browser. Do not replay automatically.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/EnvelopeError" }
@@ -3121,7 +3192,10 @@ components:
             request_id: "req_aB3xY9Kp"
 
     InternalError:
-      description: Internal server error. Safe to retry with backoff.
+      description: |
+        Internal server error. Retry reads with backoff. For writes, keep
+        the request ID and check the result and receipt before taking
+        further action. Do not replay automatically.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/EnvelopeError" }
@@ -3134,8 +3208,10 @@ components:
 
     ExtractionUnavailable:
       description: |
-        Extraction service is temporarily unreachable. Safe to retry
-        with backoff.
+        Extraction service is temporarily unreachable. An intermediary
+        502 or 503 can also hide a completed, billable request. Do not
+        replay automatically. Keep the request ID and check the result
+        and receipt. Contact support if the outcome remains uncertain.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/EnvelopeError" }
