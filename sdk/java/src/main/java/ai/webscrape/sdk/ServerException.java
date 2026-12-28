@@ -2,7 +2,7 @@ package ai.webscrape.sdk;
 
 import com.fasterxml.jackson.databind.JsonNode;
 
-/** {@code internal_error} (HTTP 500) / {@code service_unavailable} (HTTP 502) — safe to retry. */
+/** {@code internal_error} (HTTP 500) / {@code service_unavailable} (HTTP 502). Check the outcome before resubmitting work. */
 public class ServerException extends WebscrapeApiException {
     private static final long serialVersionUID = 1L;
 

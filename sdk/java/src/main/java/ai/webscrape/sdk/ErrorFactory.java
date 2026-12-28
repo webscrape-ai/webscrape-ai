@@ -31,7 +31,7 @@ final class ErrorFactory {
                 message = Json.text(error, "message");
                 details = error.get("details");
                 String envelopeReqId = Json.text(root, "request_id");
-                if (envelopeReqId != null) {
+                if (envelopeReqId != null && !envelopeReqId.isEmpty()) {
                     requestId = envelopeReqId;
                 }
             } else if (error != null && error.isTextual()) {
@@ -41,7 +41,7 @@ final class ErrorFactory {
             } else {
                 // Some other JSON shape; still try to salvage a request id.
                 String envelopeReqId = Json.text(root, "request_id");
-                if (envelopeReqId != null) {
+                if (envelopeReqId != null && !envelopeReqId.isEmpty()) {
                     requestId = envelopeReqId;
                 }
             }

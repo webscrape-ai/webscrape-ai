@@ -47,6 +47,17 @@ fn blocking_scrape_happy_path() {
 }
 
 #[test]
+fn blocking_single_attempt_after_intermediary_error() {
+    let server = MockServer::start();
+    server.enqueue_json(503, "{}");
+    let err = client(&server, 2)
+        .scrape(ScrapeRequest::new("https://example.com"))
+        .unwrap_err();
+    assert!(matches!(err, Error::Api(api) if api.status() == 503));
+    assert_eq!(server.request_count(), 1);
+}
+
+#[test]
 fn blocking_insufficient_credits_error() {
     let server = MockServer::start();
     server.enqueue_json(

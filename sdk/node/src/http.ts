@@ -2,7 +2,7 @@
  * The transport core: request building, timeout + abort handling, envelope
  * parsing, error mapping, and the retry loop. Both `Webscrape` and the
  * `SmartBrowse` namespace call {@link requestEnvelope} with a shared
- * {@link HttpConfig}, so there's a single billing-safe code path.
+ * {@link HttpConfig}, so they share the same retry policy.
  */
 
 import {
@@ -27,17 +27,10 @@ export const DEFAULT_BASE_URL = "https://api.webscrape.ai/v1";
 export const DEFAULT_TIMEOUT_MS = 180_000;
 export const DEFAULT_MAX_RETRIES = 2;
 
-/**
- * HTTP statuses that are safe to retry. Failed and rate-limited requests are
- * never charged, so retrying them is always safe.
- */
+/** Transient statuses for typed GET requests only. */
 const RETRYABLE_STATUSES = new Set([429, 500, 502, 503]);
 
-/**
- * Transport error codes that indicate the request never reached the server, so
- * a retry can't double-bill. `ECONNRESET` is deliberately excluded — it can
- * happen mid-response, after the server already did (and billed) the work.
- */
+/** Connection failures eligible for typed GET retries. */
 const RETRYABLE_CONNECT_CODES = new Set([
   "ECONNREFUSED",
   "ENOTFOUND",
@@ -74,7 +67,7 @@ export async function requestEnvelope<D>(
   options?: RequestOptions,
 ): Promise<Envelope<D>> {
   const url = cfg.baseUrl + path;
-  const maxAttempts = Math.max(1, cfg.maxRetries + 1);
+  const maxAttempts = method === "GET" ? Math.max(1, cfg.maxRetries + 1) : 1;
 
   for (let attempt = 1; ; attempt++) {
     let response: Response;
@@ -118,6 +111,8 @@ export async function requestEnvelope<D>(
     const apiError = errorFromResponse(response.status, json, rawText, headerRequestId);
     if (RETRYABLE_STATUSES.has(response.status) && attempt < maxAttempts) {
       const retryAfter = parseRetryAfter(response.headers.get("retry-after"));
+      // Larger setTimeout values wrap to a near-immediate retry in Node.
+      if (retryAfter !== undefined && retryAfter > 2_147_483_647) throw apiError;
       await sleep(backoffMs(attempt, retryAfter), options?.signal);
       continue;
     }
@@ -183,7 +178,7 @@ async function doFetch(
     headers["Content-Type"] = "application/json";
   }
 
-  const init: RequestInit = { method, headers, signal: controller.signal };
+  const init: RequestInit = { method, headers, signal: controller.signal, redirect: "manual" };
   if (serializedBody !== undefined) init.body = serializedBody;
 
   try {
@@ -198,7 +193,7 @@ async function doFetch(
     }
     throw new TransportError(transportMessage(err), {
       cause: err,
-      retryable: isRetryableConnectError(err),
+      retryable: method === "GET" && isRetryableConnectError(err),
     });
   } finally {
     clearTimeout(timer);
@@ -258,7 +253,7 @@ export function errorFromResponse(
       // body instead of the standard envelope; both shapes are handled.
       message = err;
     }
-    if (typeof obj.request_id === "string") requestId = obj.request_id;
+    if (typeof obj.request_id === "string" && obj.request_id) requestId = obj.request_id;
   }
 
   if (!code && status === 401) code = "unauthorized";

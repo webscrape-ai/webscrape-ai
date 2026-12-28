@@ -135,7 +135,7 @@ public final class WebscrapeClient {
         return httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray())
                 .handle((response, error) -> {
                     if (error != null) throw mapTransport(unwrap(error));
-                    if (response.statusCode() >= 400) parseEnvelope(response, JsonNode.class);
+                    if (response.statusCode() >= 300) parseEnvelope(response, JsonNode.class);
                     return response.body();
                 });
     }
@@ -158,10 +158,6 @@ public final class WebscrapeClient {
 
     // ----------------------------------------------------------- send + retry (pkg)
 
-    <D> CompletableFuture<WebscrapeResponse<D>> sendOnce(HttpRequest request, Class<D> dataType) {
-        return attempt(request, maxRetries, response -> parseEnvelope(response, dataType));
-    }
-
     <D> CompletableFuture<WebscrapeResponse<D>> sendAsync(HttpRequest request, Class<D> dataType) {
         return attempt(request, 0, resp -> parseEnvelope(resp, dataType));
     }
@@ -175,16 +171,17 @@ public final class WebscrapeClient {
     private <T> CompletableFuture<T> route(HttpRequest request, int attemptNo,
                                            Function<HttpResponse<byte[]>, T> parser,
                                            HttpResponse<byte[]> response, Throwable error) {
+        boolean canRetry = "GET".equals(request.method()) && attemptNo < maxRetries;
         if (error != null) {
             Throwable cause = unwrap(error);
-            if (isRetryableTransport(cause) && attemptNo < maxRetries) {
+            if (canRetry && isRetryableTransport(cause)) {
                 return retry(request, attemptNo, parser, null);
             }
             return CompletableFuture.failedFuture(mapTransport(cause));
         }
 
         int status = response.statusCode();
-        if (isRetryableStatus(status) && attemptNo < maxRetries) {
+        if (canRetry && isRetryableStatus(status)) {
             return retry(request, attemptNo, parser, retryAfterMillis(response));
         }
 
@@ -209,8 +206,6 @@ public final class WebscrapeClient {
     }
 
     private static boolean isRetryableTransport(Throwable cause) {
-        // Connection-establishment failures only: the request never reached the server, so a
-        // retry is safe (failed and rate-limited requests are never charged).
         return cause instanceof ConnectException || cause instanceof HttpConnectTimeoutException;
     }
 
@@ -229,7 +224,7 @@ public final class WebscrapeClient {
                 .map(String::trim)
                 .map(v -> {
                     try {
-                        return Long.parseLong(v) * 1000L;
+                        return TimeUnit.SECONDS.toMillis(Long.parseLong(v));
                     } catch (NumberFormatException e) {
                         return null;
                     }
@@ -245,7 +240,7 @@ public final class WebscrapeClient {
         String headerRequestId = response.headers().firstValue("X-Request-ID").orElse(null);
         JsonNode root = Json.tryParse(body);
 
-        boolean isError = http >= 400 || (root != null && "error".equals(Json.text(root, "status")));
+        boolean isError = http >= 300 || (root != null && "error".equals(Json.text(root, "status")));
         if (isError) {
             String raw = body == null ? null : new String(body, StandardCharsets.UTF_8);
             throw ErrorFactory.from(http, root, headerRequestId, raw);
@@ -347,7 +342,7 @@ public final class WebscrapeClient {
             return this;
         }
 
-        /** Max automatic retries on 429/5xx and connection failures; default 2, 0 disables. */
+        /** Max typed GET retries on 429/500/502/503 and connection failures; default 2, 0 disables. */
         public Builder maxRetries(int maxRetries) {
             if (maxRetries < 0) {
                 throw new IllegalArgumentException("maxRetries must be >= 0");
@@ -394,7 +389,7 @@ public final class WebscrapeClient {
             if (http == null) {
                 http = HttpClient.newBuilder()
                         .connectTimeout(Duration.ofSeconds(10))
-                        .followRedirects(HttpClient.Redirect.NORMAL)
+                        .followRedirects(HttpClient.Redirect.NEVER)
                         .build();
             }
             return new WebscrapeClient(this, key, http);

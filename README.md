@@ -114,8 +114,31 @@ with Client() as client:
 - Use `format: "markdown"` and read `data.markdown`. With `clean: true`, `data.html` contains cleaned HTML.
 - Remove the retired `parse_mode` and `experimental` arguments when upgrading from 0.1.0.
 - Use `html` or `markdown` for saved content. On URL requests, browser controls and screenshots use the browser rate.
-- SmartBrowse dispatch makes one attempt. After a lost response, check run history before dispatching again. The polling helpers still retry transient errors.
+- In this source revision, Scrape, SmartScraper, SmartBrowse dispatch and Browse writes make one attempt. Only typed SmartBrowse reads can retry. If you use an older package, set its retry count to zero to prevent automatic extraction retries.
 - Store Browse connection URLs and screenshot URLs as secrets. Check [rates](https://webscrape.ai/docs/concepts/credits) before starting a session.
+
+## Charges and uncertain responses
+
+A confirmed HTTP 402 means this request was uncharged. HTTP 409
+`settlement_unconfirmed` means the work and charge may have committed.
+Do not retry either response. A timeout, lost reply or intermediary 502/503
+can also hide a completed operation. For Browse, `409 session_closed` can
+follow paid activation. Keep the activation details and do not replay it.
+
+Keep the top-level `request_id` or `X-Request-ID` for support. For Browse
+session creation, keep the original `Idempotency-Key` and body if you used one.
+Check the result, run or session history and receipt under the same account.
+If the outcome is unclear, ask support to compare the request audit and credit
+ledger before submitting new work.
+
+- A blocked page (`422 page_blocked`) costs nothing. Automatic slowdowns
+  (HTTP 429 with `site_slowed` or `account_slowed` in `error.details.reason`)
+  are free. Wait for `Retry-After`.
+- A blank SmartScraper URL result with `no_data_found` costs zero, even with
+  stealth or a cached page. Supplied HTML or Markdown, screenshots and browser
+  controls use the usual rate. A confirmed empty list is a regular result.
+- For `possible_field_mismatch`, check the field at the warning's `path` against
+  the source. The returned value is unchanged.
 
 ## Develop
 

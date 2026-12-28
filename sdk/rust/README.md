@@ -10,7 +10,7 @@ real-Chrome recipe replay via SmartBrowse.
 - Typed, builder-pattern requests; unset options are omitted from the wire.
 - One `Error` enum covering typed API errors, transport, timeouts, and the
   SmartBrowse wait-helper outcomes.
-- Automatic, billing-safe retries with full-jitter backoff.
+- Automatic retries for typed reads with full-jitter backoff.
 
 Full API docs: <https://webscrape.ai/docs>.
 
@@ -37,7 +37,9 @@ Use a source checkout for changes ahead of the latest package release.
 
 For named SmartBrowse inputs, use `client.smartbrowse().run_with_inputs(id, &inputs).await?`.
 Each dispatch can start a paid run. Check history after an uncertain response.
-Automatic retries apply to typed extraction and read calls only.
+This source revision makes one attempt for Scrape, SmartScraper and all writes,
+even when retries are enabled. On older packages, disable retries to prevent
+automatic extraction retries.
 
 ## Authentication
 
@@ -136,6 +138,29 @@ match client
 Lower-level methods: `smartbrowse().run(id)`, `.get_run(id)`,
 `.wait_for_run(id, opts)`, `.usage()`.
 
+## Charges and uncertain responses
+
+A confirmed HTTP 402 means this request was uncharged. HTTP 409
+`settlement_unconfirmed` means the work and charge may have committed.
+Do not retry either response. A timeout, lost reply or intermediary 502/503
+can also hide a completed operation. For Browse, `409 session_closed` can
+follow paid activation. Keep the activation details and do not replay it.
+
+Keep the top-level `request_id` or `X-Request-ID` for support. For Browse
+session creation, keep the original `Idempotency-Key` and body if you used one.
+Check the result, run or session history and receipt under the same account.
+If the outcome is unclear, ask support to compare the request audit and credit
+ledger before submitting new work.
+
+- A blocked page (`422 page_blocked`) costs nothing. Automatic slowdowns
+  (HTTP 429 with `site_slowed` or `account_slowed` in `error.details.reason`)
+  are free. Wait for `Retry-After`.
+- A blank SmartScraper URL result with `no_data_found` costs zero, even with
+  stealth or a cached page. Supplied HTML or Markdown, screenshots and browser
+  controls use the usual rate. A confirmed empty list is a regular result.
+- For `possible_field_mismatch`, check the field at the warning's `path` against
+  the source. The returned value is unchanged.
+
 ## Error handling
 
 All methods return `Result<T, Error>`. Branch on the stable
@@ -154,7 +179,7 @@ match client.scrape(ScrapeRequest::new("https://example.com")).await {
         }
         ErrorCode::RateLimited => eprintln!("rate limited ({:?})", e.reason()),
         ErrorCode::Unauthorized => eprintln!("bad API key"),
-        other => eprintln!("api error {other}: {}", e.message()),
+        other => eprintln!("api error {other}, request ID {:?}", e.request_id()),
     },
     Err(Error::Timeout(d)) => eprintln!("timed out after {d:?}"),
     Err(Error::Transport(e)) => eprintln!("network error: {e}"),
@@ -186,7 +211,7 @@ println!("{:?}", resp.data.html);
 | API key | `.api_key(...)` | `WEBSCRAPE_API_KEY` env var |
 | Base URL | `.base_url(...)` | `https://api.webscrape.ai/v1` |
 | Per-request timeout | `.timeout(...)` | 180s |
-| Max retries | `.max_retries(...)` | 2 (0 disables) |
+| Max typed GET retries | `.max_retries(...)` | 2 (0 disables) |
 | Custom HTTP client | `.http_client(...)` | new `reqwest::Client` |
 
 ```rust,no_run
@@ -203,9 +228,10 @@ let client = Client::builder()
 # Ok(()) }
 ```
 
-Retries apply to HTTP 429/500/502/503 and connection-establishment failures
-only (billing is deduct-on-success, so these were never charged). Backoff is
-exponential with full jitter (base 1s, cap 30s) and honors `Retry-After`.
+Only typed SmartBrowse reads can retry HTTP 429, 500, 502, 503 or connection
+failures. They use exponential backoff with full jitter up to 30 seconds and
+honor `Retry-After` in seconds. Disable retries and redirects in custom transports
+and proxies that could replay a write.
 
 ## Examples
 

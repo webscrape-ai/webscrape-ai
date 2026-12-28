@@ -115,11 +115,10 @@ impl Inner {
         path: String,
         body: Option<Value>,
     ) -> Result<Response<T>> {
-        // A dispatch may already have started a billable run.
-        let max_retries = if method == Method::POST && path.ends_with("/run") {
-            0
-        } else {
+        let max_retries = if method == Method::GET {
             self.max_retries
+        } else {
+            0
         };
         let mut attempt = 0u32;
 
@@ -278,7 +277,7 @@ impl ClientBuilder {
         self
     }
 
-    /// Set the maximum number of retries (default 2; 0 disables).
+    /// Set the maximum number of typed GET retries (default 2; 0 disables).
     pub fn max_retries(mut self, max_retries: u32) -> Self {
         self.max_retries = Some(max_retries);
         self
@@ -303,6 +302,8 @@ impl ClientBuilder {
         let http = match self.http_client {
             Some(c) => c,
             None => reqwest::blocking::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
                 .build()
                 .map_err(|e| Error::Config(format!("failed to build HTTP client: {e}")))?,
         };

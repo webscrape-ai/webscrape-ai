@@ -95,11 +95,11 @@ class Client(_BaseClient):
             headers.update(extra)
         if binary:
             headers["Accept"] = "*/*"
-        retries = 0 if single else self._max_retries
+        retries = self._max_retries if method == "GET" and not single else 0
         attempt = 0
         while True:
             try:
-                response = self._http.request(method, url, headers=headers, json=body)
+                response = self._http.request(method, url, headers=headers, json=body, follow_redirects=False)
             except httpx.HTTPError as exc:
                 if self._is_connect_failure(exc) and attempt < retries:
                     time.sleep(self._backoff(attempt))

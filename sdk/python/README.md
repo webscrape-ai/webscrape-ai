@@ -4,8 +4,8 @@
 
 Official Python SDK for the [webscrape.ai](https://webscrape.ai) web scraping API.
 Fetch pages, run LLM structured extraction, and dispatch/poll SmartBrowse recipe
-replays — with typed responses, an ergonomic error hierarchy, and automatic,
-billing-safe retries.
+replays — with typed responses, an ergonomic error hierarchy, and automatic
+retries for typed reads.
 
 - Sync `Client` and async `AsyncClient` (both context managers)
 - Frozen dataclass responses, fully type-hinted, ships `py.typed`
@@ -27,7 +27,9 @@ Use a source checkout for changes ahead of the latest package release.
 
 For named SmartBrowse inputs, use `client.smartbrowse.run(recipe_id, inputs={"query": "lamp"})`.
 Each dispatch can start a paid run. Check history after an uncertain response.
-Automatic retries apply to typed extraction and read calls only.
+This source revision makes one attempt for Scrape, SmartScraper and all writes,
+even when retries are enabled. On older packages, disable retries to prevent
+automatic extraction retries.
 
 ## Authentication
 
@@ -132,6 +134,29 @@ async def main():
 asyncio.run(main())
 ```
 
+## Charges and uncertain responses
+
+A confirmed HTTP 402 means this request was uncharged. HTTP 409
+`settlement_unconfirmed` means the work and charge may have committed.
+Do not retry either response. A timeout, lost reply or intermediary 502/503
+can also hide a completed operation. For Browse, `409 session_closed` can
+follow paid activation. Keep the activation details and do not replay it.
+
+Keep the top-level `request_id` or `X-Request-ID` for support. For Browse
+session creation, keep the original `Idempotency-Key` and body if you used one.
+Check the result, run or session history and receipt under the same account.
+If the outcome is unclear, ask support to compare the request audit and credit
+ledger before submitting new work.
+
+- A blocked page (`422 page_blocked`) costs nothing. Automatic slowdowns
+  (HTTP 429 with `site_slowed` or `account_slowed` in `error.details.reason`)
+  are free. Wait for `Retry-After`.
+- A blank SmartScraper URL result with `no_data_found` costs zero, even with
+  stealth or a cached page. Supplied HTML or Markdown, screenshots and browser
+  controls use the usual rate. A confirmed empty list is a regular result.
+- For `possible_field_mismatch`, check the field at the warning's `path` against
+  the source. The returned value is unchanged.
+
 ## Error handling
 
 Error envelopes are raised as typed exceptions, all rooted at `WebscrapeError`.
@@ -195,12 +220,13 @@ Exception families (subtypes of `APIError` unless noted):
 | `api_key` | `WEBSCRAPE_API_KEY` env var | fails fast if neither set |
 | `base_url` | `https://api.webscrape.ai/v1` | override for self-hosted / staging |
 | `timeout` | `180.0` seconds | per request |
-| `max_retries` | `2` | up to 3 attempts; `0` disables |
+| `max_retries` | `2` | typed GETs only, up to 3 attempts, `0` disables |
 | `http_client` | new `httpx.Client` / `httpx.AsyncClient` | pass your own to customize transport, proxies, TLS |
 
-Retries are automatic and billing-safe: only `429/500/502/503` and
-connection-establishment failures are retried (exponential backoff, full jitter,
-capped at 30s; `Retry-After` honored if present). Other 4xx are never retried.
+Only typed SmartBrowse reads can retry HTTP 429, 500, 502, 503 or connection
+failures. They use exponential backoff with full jitter up to 30 seconds and
+honor `Retry-After` in seconds. Disable retries and redirects in custom transports
+and proxies that could replay a write.
 
 ## Docs
 

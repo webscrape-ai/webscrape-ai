@@ -6,7 +6,7 @@ Official Node / TypeScript SDK for the [webscrape.ai](https://webscrape.ai) API.
 
 - Zero runtime dependencies — uses the global `fetch` (Node ≥ 18, Bun, Deno, edge runtimes).
 - Dual ESM + CommonJS builds with bundled type declarations.
-- Typed responses, a typed error hierarchy, automatic billing-safe retries, and a
+- Typed responses, a typed error hierarchy, automatic retries for typed reads, and a
   `runAndWait` helper for SmartBrowse.
 
 ## Install
@@ -25,7 +25,9 @@ Use a source checkout for changes ahead of the latest package release.
 
 For named SmartBrowse inputs, use `await client.smartbrowse.run(recipeId, { inputs: { query: "lamp" } })`.
 Each dispatch can start a paid run. Check history after an uncertain response.
-Automatic retries apply to typed extraction and read calls only.
+This source revision makes one attempt for Scrape, SmartScraper and all writes,
+even when retries are enabled. On older packages, disable retries to prevent
+automatic extraction retries.
 
 ## Authentication
 
@@ -114,6 +116,29 @@ const finished = await client.smartbrowse.waitForRun(dispatched.data.run_id, {
 const usage = await client.smartbrowse.usage();
 ```
 
+## Charges and uncertain responses
+
+A confirmed HTTP 402 means this request was uncharged. HTTP 409
+`settlement_unconfirmed` means the work and charge may have committed.
+Do not retry either response. A timeout, lost reply or intermediary 502/503
+can also hide a completed operation. For Browse, `409 session_closed` can
+follow paid activation. Keep the activation details and do not replay it.
+
+Keep the top-level `request_id` or `X-Request-ID` for support. For Browse
+session creation, keep the original `Idempotency-Key` and body if you used one.
+Check the result, run or session history and receipt under the same account.
+If the outcome is unclear, ask support to compare the request audit and credit
+ledger before submitting new work.
+
+- A blocked page (`422 page_blocked`) costs nothing. Automatic slowdowns
+  (HTTP 429 with `site_slowed` or `account_slowed` in `error.details.reason`)
+  are free. Wait for `Retry-After`.
+- A blank SmartScraper URL result with `no_data_found` costs zero, even with
+  stealth or a cached page. Supplied HTML or Markdown, screenshots and browser
+  controls use the usual rate. A confirmed empty list is a regular result.
+- For `possible_field_mismatch`, check the field at the warning's `path` against
+  the source. The returned value is unchanged.
+
 ## Error handling
 
 Every failure is an instance of `WebscrapeError`. API errors are typed subclasses keyed off
@@ -123,6 +148,7 @@ the server's stable `error.code`; branch on the class, never on `err.message`:
 import {
   Webscrape,
   WebscrapeError,
+  APIError,
   InsufficientCreditsError,
   RateLimitError,
   ValidationError,
@@ -146,6 +172,8 @@ try {
     console.error("schema validation failed:", err.details);
   } else if (err instanceof AuthenticationError) {
     console.error("bad or missing API key");
+  } else if (err instanceof APIError) {
+    console.error(err.code, err.requestId);
   } else if (err instanceof WebscrapeError) {
     console.error(`${err.name}: ${err.message}`);
   } else {
@@ -187,7 +215,7 @@ new Webscrape({
   apiKey,          // default: WEBSCRAPE_API_KEY env var
   baseUrl,         // default: "https://api.webscrape.ai/v1"
   timeoutMs,       // default: 180000 (per request)
-  maxRetries,      // default: 2 (0 disables). Retries 429/5xx + connection failures
+  maxRetries,      // default: 2 (0 disables). Typed GETs only
   fetch,           // default: global fetch. Provide your own for tests/proxies
 });
 ```
@@ -200,9 +228,10 @@ const res = client.scrape({ website_url: "https://example.com" }, { signal: cont
 controller.abort();
 ```
 
-Retries use exponential backoff with full jitter (base 1s, cap 30s) and honor a `Retry-After`
-header. Retries are billing-safe: a 429/5xx was never charged, and only connection-*establishment*
-failures (never mid-response resets) are retried.
+Only typed SmartBrowse reads can retry HTTP 429, 500, 502, 503 or connection
+failures. They use exponential backoff with full jitter up to 30 seconds and
+honor `Retry-After` in seconds. Disable retries and redirects in custom transports
+and proxies that could replay a write.
 
 ## Examples
 

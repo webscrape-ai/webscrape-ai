@@ -40,7 +40,7 @@ export interface WebscrapeOptions {
   baseUrl?: string;
   /** Per-request timeout in milliseconds. Default 180000. */
   timeoutMs?: number;
-  /** Retries on 429/5xx and connection-establishment failures. Default 2; 0 disables. */
+  /** Typed GET retries on 429/500/502/503 and connection-establishment failures. Default 2; 0 disables. */
   maxRetries?: number;
   /** Custom fetch implementation (defaults to the global `fetch`). */
   fetch?: FetchImpl;
@@ -178,7 +178,7 @@ export class SmartBrowse {
   run(recipeId: string, options?: DispatchOptions): Promise<SmartBrowseRunDispatchResponse> {
     const path = `/smartbrowse/recipes/${encodeURIComponent(recipeId)}/run`;
     return requestEnvelope<SmartBrowseRunDispatchData>(
-      { ...this.config, maxRetries: 0 },
+      this.config,
       "POST",
       path,
       options?.inputs && Object.keys(options.inputs).length ? { inputs: options.inputs } : undefined,

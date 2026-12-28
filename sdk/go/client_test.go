@@ -228,12 +228,12 @@ func TestRetryRetryableStatusThenSuccess(t *testing.T) {
 			mustJSON(t, w, http.StatusTooManyRequests, `{"status":"error","error":{"code":"rate_limited","message":"slow down","details":{"reason":"rate_limit_per_min","limit_per_min":60}},"request_id":"req_rl"}`)
 			return
 		}
-		mustJSON(t, w, http.StatusOK, `{"status":"completed","data":{"request_id":"eng","content_type":"html"},"credits_used":1,"credits_remaining":10,"request_id":"req_ok"}`)
+		mustJSON(t, w, http.StatusOK, `{"status":"completed","data":{"runs_used_30d":2},"credits_used":0,"credits_remaining":10,"request_id":"req_ok"}`)
 	})
 
-	resp, err := client.Scrape(context.Background(), &ScrapeRequest{WebsiteURL: "https://example.com"})
+	resp, err := client.SmartBrowse.Usage(context.Background())
 	if err != nil {
-		t.Fatalf("Scrape after retry: %v", err)
+		t.Fatalf("Usage after retry: %v", err)
 	}
 	if resp.RequestID != "req_ok" {
 		t.Errorf("RequestID = %q", resp.RequestID)
@@ -250,12 +250,54 @@ func TestRetryDisabledSurfacesError(t *testing.T) {
 		mustJSON(t, w, http.StatusTooManyRequests, `{"status":"error","error":{"code":"rate_limited","message":"slow down","details":{"reason":"max_concurrent_requests","max_concurrent":5}},"request_id":"req_rl"}`)
 	}, WithMaxRetries(0))
 
-	_, err := client.Scrape(context.Background(), &ScrapeRequest{WebsiteURL: "https://example.com"})
+	_, err := client.SmartBrowse.Usage(context.Background())
 	if !IsRateLimited(err) {
 		t.Fatalf("err = %v, want rate_limited", err)
 	}
 	if _, _, _, _, calls := cap.snapshot(); calls != 1 {
 		t.Errorf("calls = %d, want 1 (no retry)", calls)
+	}
+}
+
+func TestScrapeSingleAttempt(t *testing.T) {
+	for _, status := range []int{307, 308, 402, 409, 429, 500, 502, 503} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var cap capture
+			client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				cap.record(r)
+				w.Header().Set("X-Request-ID", "req_header")
+				w.Header().Set("Location", "/redirect")
+				if status == 409 {
+					mustJSON(t, w, status, `{"status":"error","error":{"code":"settlement_unconfirmed"}}`)
+					return
+				}
+				mustJSON(t, w, status, `{"status":"error","error":{"code":"failed"}}`)
+			}, WithMaxRetries(2))
+			_, err := client.Scrape(context.Background(), &ScrapeRequest{HTML: "<p>sample</p>"})
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) || apiErr.StatusCode != status || apiErr.RequestID != "req_header" {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if _, _, _, _, calls := cap.snapshot(); calls != 1 {
+				t.Fatalf("calls = %d, want 1", calls)
+			}
+		})
+	}
+}
+
+func TestKeyedCreateDoesNotReplay(t *testing.T) {
+	for _, payload := range []map[string]any{nil, {"record": false}} {
+		var cap capture
+		client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			cap.record(r)
+			w.Header().Set("Location", "/redirect")
+			mustJSON(t, w, 307, `{}`)
+		})
+		_, err := client.API.CreateBrowseSession(context.Background(), String("key"), payload)
+		_, _, h, _, count := cap.snapshot()
+		if err == nil || count != 1 || h.Get("Idempotency-Key") != "key" {
+			t.Fatalf("unexpected create result: %v, calls=%d", err, count)
+		}
 	}
 }
 

@@ -40,7 +40,7 @@ public final class SmartBrowse {
     public CompletableFuture<WebscrapeResponse<SmartBrowseRunDispatch>> runAsync(
             String recipeId, Map<String, String> inputs) {
         String path = "/smartbrowse/recipes/" + Api.resourceId(recipeId) + "/run";
-        return client.sendOnce(inputs == null || inputs.isEmpty()
+        return client.sendAsync(inputs == null || inputs.isEmpty()
                 ? client.postEmpty(path)
                 : client.postJson(path, Json.write(Map.of("inputs", inputs))), SmartBrowseRunDispatch.class);
     }
