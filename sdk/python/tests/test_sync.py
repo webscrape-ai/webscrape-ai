@@ -281,6 +281,23 @@ def test_scrape_single_attempt(status):
     assert exc.value.code == code
 
 
+def test_redirects_disabled_on_injected_client():
+    import httpx
+
+    requests = []
+
+    def redirect(request):
+        requests.append(request)
+        return httpx.Response(307, headers={"Location": "/redirect"})
+
+    with httpx.Client(transport=httpx.MockTransport(redirect), follow_redirects=True) as http:
+        with ws.Client(api_key=API_KEY, http_client=http) as client:
+            with pytest.raises(ws.APIError) as exc:
+                client.scrape(html="<p>sample</p>")
+    assert exc.value.status_code == 307
+    assert len(requests) == 1
+
+
 # --- §6.7 wait_for_run ----------------------------------------------------
 
 

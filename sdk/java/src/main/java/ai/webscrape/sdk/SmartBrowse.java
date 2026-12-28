@@ -117,7 +117,8 @@ public final class SmartBrowse {
 
     private CompletableFuture<WebscrapeResponse<SmartBrowseRun>> poll(
             String runId, long intervalMillis, long deadlineNanos, Duration timeout) {
-        return getRunAsync(runId).thenCompose(response -> {
+        return client.sendAsync(client.get("/smartbrowse/runs/" + Api.resourceId(runId)),
+                SmartBrowseRun.class, deadlineNanos).thenCompose(response -> {
             SmartBrowseRun run = response.getData();
             RunStatus status = run == null ? RunStatus.UNKNOWN : run.getRunStatus();
 

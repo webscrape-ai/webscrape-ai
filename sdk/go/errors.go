@@ -33,6 +33,20 @@ const (
 // WEBSCRAPE_API_KEY environment variable is unset.
 var ErrNoAPIKey = errors.New("webscrape: no API key provided (set WithAPIKey or the WEBSCRAPE_API_KEY environment variable)")
 
+// ResponseBodyError means headers arrived but the response body was incomplete.
+// Keep RequestID for support. A failed read does not establish the charge.
+type ResponseBodyError struct {
+	StatusCode int
+	RequestID  string
+	Err        error
+}
+
+func (e *ResponseBodyError) Error() string {
+	return fmt.Sprintf("webscrape: read response body (HTTP %d, request_id=%s): %v", e.StatusCode, e.RequestID, e.Err)
+}
+
+func (e *ResponseBodyError) Unwrap() error { return e.Err }
+
 // APIError is the single error type for all API-level failures (any non-2xx
 // response with a decodable error envelope, plus the plain
 // {"error": "<message>"} authentication-failure shape). It implements error and

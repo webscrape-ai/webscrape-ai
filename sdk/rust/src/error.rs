@@ -23,6 +23,18 @@ pub enum Error {
     #[error("transport error: {0}")]
     Transport(#[source] reqwest::Error),
 
+    /// Headers arrived but the body was incomplete. The outcome may be unknown.
+    #[error("response body failed (HTTP {status}, request ID {request_id:?})")]
+    ResponseBody {
+        /// Original response status.
+        status: u16,
+        /// Support ID from the response headers, if present.
+        request_id: Option<String>,
+        /// Underlying body-read failure.
+        #[source]
+        source: reqwest::Error,
+    },
+
     /// The request exceeded the configured per-request timeout.
     #[error("request timed out after {0:?}")]
     Timeout(Duration),

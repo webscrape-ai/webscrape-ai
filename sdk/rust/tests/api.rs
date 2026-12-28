@@ -600,3 +600,47 @@ async fn dispatch_is_single_attempt() {
     assert_eq!(server.request_count(), 1);
     assert_eq!(server.last_request().json()["inputs"]["city"], "Rome");
 }
+
+#[tokio::test]
+async fn truncated_body_keeps_request_id() {
+    let server = MockServer::start();
+    for _ in 0..2 {
+        server.enqueue(
+            MockResponse::json(200, "{")
+                .header("Content-Length", "100")
+                .header("X-Request-ID", "req_header"),
+        );
+    }
+    let c = client(&server, 2);
+    let typed = c
+        .scrape(ScrapeRequest::new("https://example.com"))
+        .await
+        .unwrap_err();
+    let raw = c
+        .api()
+        .scrape(serde_json::json!({"html":"sample"}))
+        .await
+        .unwrap_err();
+    for err in [typed, raw] {
+        assert!(
+            matches!(err, Error::ResponseBody { status: 200, request_id: Some(id), .. } if id == "req_header")
+        );
+    }
+    assert_eq!(server.request_count(), 2);
+}
+
+#[tokio::test]
+async fn server_delay_beyond_poll_deadline_stops_read() {
+    let server = MockServer::start();
+    server.enqueue(
+        MockResponse::json(429, r#"{"error":{"code":"rate_limited"}}"#).header("Retry-After", "2"),
+    );
+    let opts = WaitOptions::default().timeout(Duration::from_secs(1));
+    let err = client(&server, 2)
+        .smartbrowse()
+        .wait_for_run("r", opts)
+        .await
+        .unwrap_err();
+    assert!(err.is_rate_limited());
+    assert_eq!(server.request_count(), 1);
+}

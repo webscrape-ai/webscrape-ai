@@ -43,6 +43,15 @@ pub(crate) fn parse_retry_after(value: Option<&str>) -> Option<Duration> {
     Some(Duration::from_secs(secs))
 }
 
+/// Return the original error if the requested wait exceeds our retry budget.
+pub(crate) fn can_wait(delay: Option<Duration>, deadline: Option<std::time::Instant>) -> bool {
+    let wait = delay.unwrap_or_default();
+    wait <= Duration::from_secs(300)
+        && deadline.map_or(true, |end| {
+            wait < end.saturating_duration_since(std::time::Instant::now())
+        })
+}
+
 /// Delay before the next retry attempt (`attempt` is 1-based). Honors
 /// `Retry-After` when present; otherwise exponential base-1s ×2 full-jitter,
 /// capped at 30s.
@@ -188,8 +197,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn server_delay_can_exceed_five_minutes() {
+    fn long_delay_is_preserved_but_never_scheduled() {
         let delay = parse_retry_after(Some("600"));
-        assert_eq!(backoff_delay(1, delay), Duration::from_secs(600));
+        assert_eq!(delay, Some(Duration::from_secs(600)));
+        assert!(!can_wait(delay, None));
     }
 }

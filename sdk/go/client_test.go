@@ -285,6 +285,33 @@ func TestScrapeSingleAttempt(t *testing.T) {
 	}
 }
 
+func TestPartialBodyKeepsRequestID(t *testing.T) {
+	var cap capture
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		cap.record(r)
+		w.Header().Set("X-Request-ID", "req_header")
+		w.Header().Set("Content-Length", "100")
+		_, _ = w.Write([]byte("{"))
+	})
+	_, typedErr := client.Scrape(context.Background(), &ScrapeRequest{HTML: "<p>sample</p>"})
+	_, rawErr := client.API.Scrape(context.Background(), map[string]any{"html": "<p>sample</p>"})
+	for _, err := range []error{typedErr, rawErr} {
+		var bodyErr *ResponseBodyError
+		if !errors.As(err, &bodyErr) || bodyErr.StatusCode != 200 || bodyErr.RequestID != "req_header" || !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("missing response details: %v", err)
+		}
+	}
+	if _, _, _, _, calls := cap.snapshot(); calls != 2 {
+		t.Fatalf("calls = %d, want 2", calls)
+	}
+}
+
+type inspectTransport func(*http.Request) (*http.Response, error)
+
+func (f inspectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
 func TestKeyedCreateDoesNotReplay(t *testing.T) {
 	for _, payload := range []map[string]any{nil, {"record": false}} {
 		var cap capture
@@ -293,10 +320,37 @@ func TestKeyedCreateDoesNotReplay(t *testing.T) {
 			w.Header().Set("Location", "/redirect")
 			mustJSON(t, w, 307, `{}`)
 		})
+		client.httpClient.Transport = inspectTransport(func(req *http.Request) (*http.Response, error) {
+			if req.Body == nil || req.Body == http.NoBody || req.GetBody != nil {
+				t.Error("keyed POST is replayable by net/http")
+			}
+			return http.DefaultTransport.RoundTrip(req)
+		})
 		_, err := client.API.CreateBrowseSession(context.Background(), String("key"), payload)
-		_, _, h, _, count := cap.snapshot()
-		if err == nil || count != 1 || h.Get("Idempotency-Key") != "key" {
+		_, _, h, body, count := cap.snapshot()
+		wantBody := ""
+		if payload != nil {
+			wantBody = `{"record":false}`
+		}
+		if err == nil || count != 1 || h.Get("Idempotency-Key") != "key" || string(body) != wantBody {
 			t.Fatalf("unexpected create result: %v, calls=%d", err, count)
+		}
+	}
+}
+
+func TestUnrepresentableRetryAfterStopsRead(t *testing.T) {
+	for _, delay := range []string{"9223372037", "18446744073709551616"} {
+		var cap capture
+		client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			cap.record(r)
+			w.Header().Set("Retry-After", delay)
+			mustJSON(t, w, 429, `{"error":{"code":"rate_limited"}}`)
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, err := client.SmartBrowse.Usage(ctx)
+		cancel()
+		if _, _, _, _, count := cap.snapshot(); count != 1 || !IsRateLimited(err) {
+			t.Fatalf("delay %s: calls %d, err %v", delay, count, err)
 		}
 	}
 }

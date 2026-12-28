@@ -56,6 +56,63 @@ describe("retry policy", () => {
     expect(mock.calls).toHaveLength(1);
   });
 
+  it.each(["", "{", "{}", '{"status":"completed","data":{}}'])(
+    "rejects broken HTTP 200 envelopes without reporting a charge or replaying (%s)",
+    async (text) => {
+      const mock = mockFetch({ status: 200, text, headers: { "X-Request-ID": "req_header" } });
+      const client = new Webscrape({ apiKey: API_KEY, fetch: mock.fetch });
+      await expect(client.scrape({ html: "<p>sample</p>" })).rejects.toMatchObject({
+        name: "TransportError", retryable: false, requestId: "req_header",
+      });
+      expect(mock.calls).toHaveLength(1);
+    },
+  );
+
+  it("does not poll a dispatch without a usable run ID", async () => {
+    const mock = mockFetch({ status: 202, json: { status: "queued", data: {}, request_id: "req_body" } });
+    const client = new Webscrape({ apiKey: API_KEY, fetch: mock.fetch });
+    await expect(client.smartbrowse.runAndWait("abc")).rejects.toMatchObject({
+      name: "TransportError", requestId: "req_body",
+    });
+    expect(mock.calls).toHaveLength(1);
+  });
+
+  it("disables fetch redirects for writes", async () => {
+    const modes: unknown[] = [];
+    const fetch: FetchImpl = async (_, init) => {
+      modes.push(init?.redirect);
+      return new Response("", { status: 307, headers: { Location: "/redirect" } });
+    };
+    const client = new Webscrape({ apiKey: API_KEY, fetch });
+    await expect(client.scrape({ html: "<p>sample</p>" })).rejects.toMatchObject({ status: 307 });
+    expect(modes).toEqual(["manual"]);
+  });
+
+  it("surfaces the original API error in a 200 envelope", async () => {
+    const mock = mockFetch({ status: 200, json: errorEnvelope("settlement_unconfirmed", "unknown") });
+    const client = new Webscrape({ apiKey: API_KEY, fetch: mock.fetch });
+    await expect(client.scrape({ html: "<p>sample</p>" })).rejects.toMatchObject({
+      status: 200, code: "settlement_unconfirmed",
+    });
+    expect(mock.calls).toHaveLength(1);
+  });
+
+  it("keeps the request ID on truncated typed, JSON and binary responses", async () => {
+    let calls = 0;
+    const fetch: FetchImpl = async () => {
+      calls++;
+      const response = new Response("partial", { headers: { "X-Request-ID": "req_header" } });
+      await response.text(); // A consumed body throws on the next read.
+      return response;
+    };
+    const client = new Webscrape({ apiKey: API_KEY, fetch });
+    const failure = { name: "TransportError", requestId: "req_header", retryable: false };
+    await expect(client.scrape({ html: "<p>sample</p>" })).rejects.toMatchObject(failure);
+    await expect(client.api.scrape({ html: "<p>sample</p>" })).rejects.toMatchObject(failure);
+    await expect(client.api.fetchBrowseRecording("bs_1")).rejects.toMatchObject(failure);
+    expect(calls).toBe(3);
+  });
+
   it("does not retry a plain 400", async () => {
     const mock = mockFetch([
       { status: 400, json: errorEnvelope("invalid_request", "url is required") },

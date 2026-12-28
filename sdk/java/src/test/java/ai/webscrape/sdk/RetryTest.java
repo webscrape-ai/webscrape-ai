@@ -5,6 +5,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -81,8 +82,30 @@ class RetryTest {
     }
 
     @Test
-    void serverDelayCanExceedBackoffCap() {
-        assertEquals(61_000L, new FullJitterBackoff(1000, 30_000).delayMillis(0, 61_000L));
+    void serverDelayBeyondRetryBudgetSurfacesRateLimit() {
+        server.enqueue(new MockServer.Canned(429, "{\"error\":{\"code\":\"rate_limited\"}}")
+                .header("Retry-After", "61").header("X-Request-ID", "req_header"));
+        RateLimitException ex = assertThrows(RateLimitException.class, () -> client(2).smartBrowse().usage());
+        assertEquals("req_header", ex.getRequestId());
+        assertEquals(1, server.requestCount());
+    }
+
+    @Test
+    void serverDelayBeyondPollDeadlineStopsRead() {
+        server.enqueue(new MockServer.Canned(429, "{\"error\":{\"code\":\"rate_limited\"}}")
+                .header("Retry-After", "2"));
+        WaitOptions opts = WaitOptions.builder().timeout(Duration.ofSeconds(1)).build();
+        assertThrows(RateLimitException.class, () -> client(2).smartBrowse().waitForRun("r", opts));
+        assertEquals(1, server.requestCount());
+    }
+
+    @Test
+    void stringErrorKeepsBodyRequestId() {
+        server.enqueue(new MockServer.Canned(401, "{\"error\":\"unauthorized\",\"request_id\":\"req_body\"}")
+                .header("X-Request-ID", "req_header"));
+        AuthenticationException ex = assertThrows(AuthenticationException.class, () -> client(2).smartBrowse().usage());
+        assertEquals("req_body", ex.getRequestId());
+        assertEquals(1, server.requestCount());
     }
 
     @Test

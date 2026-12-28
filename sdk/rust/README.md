@@ -230,8 +230,9 @@ let client = Client::builder()
 
 Only typed SmartBrowse reads can retry HTTP 429, 500, 502, 503 or connection
 failures. They use exponential backoff with full jitter up to 30 seconds and
-honor `Retry-After` in seconds. Disable retries and redirects in custom transports
-and proxies that could replay a write.
+honor `Retry-After` in seconds. If the server asks for more than 300 seconds
+or the wait would reach the polling deadline, the SDK returns the original error.
+Disable retries and redirects in custom transports and proxies that could replay a write.
 
 ## Examples
 

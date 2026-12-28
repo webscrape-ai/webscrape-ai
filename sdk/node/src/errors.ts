@@ -163,10 +163,13 @@ export class ConfigurationError extends WebscrapeError {
 export class TransportError extends WebscrapeError {
   /** True for a GET connection failure eligible for retry. */
   readonly retryable: boolean;
-  constructor(message: string, options?: { cause?: unknown; retryable?: boolean }) {
+  /** Support ID when the server sent headers before a response failure. */
+  readonly requestId: string | undefined;
+  constructor(message: string, options?: { cause?: unknown; retryable?: boolean; requestId?: string }) {
     super(message, { cause: options?.cause });
     this.name = "TransportError";
     this.retryable = options?.retryable ?? false;
+    this.requestId = options?.requestId;
   }
 }
 

@@ -208,6 +208,11 @@ func (c *Client) do(ctx context.Context, method, path string, reqBody any) (atte
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		res, err := c.doAttempt(ctx, method, url, payload, nil)
 		if err != nil {
+			// Preserve the support ID even if the caller cancelled during the read.
+			var bodyErr *ResponseBodyError
+			if errors.As(err, &bodyErr) {
+				return attemptResult{}, err
+			}
 			// Caller cancelled or its deadline elapsed: stop and pass through.
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return attemptResult{}, ctxErr
@@ -222,7 +227,7 @@ func (c *Client) do(ctx context.Context, method, path string, reqBody any) (atte
 			return attemptResult{}, fmt.Errorf("webscrape: request failed: %w", err)
 		}
 
-		if attempt < maxAttempts-1 && isRetryableStatus(res.status) {
+		if attempt < maxAttempts-1 && res.retryAfter >= 0 && isRetryableStatus(res.status) {
 			if werr := c.waitBackoff(ctx, attempt, res.retryAfter); werr != nil {
 				return attemptResult{}, werr
 			}
@@ -276,7 +281,11 @@ func (c *Client) doAttempt(ctx context.Context, method, url string, payload []by
 	if err != nil {
 		// The request reached the server but the body read failed mid-stream,
 		// so it is not safe to retry; surface the error instead.
-		return attemptResult{}, fmt.Errorf("read response body: %w", err)
+		return attemptResult{}, &ResponseBodyError{
+			StatusCode: resp.StatusCode,
+			RequestID:  resp.Header.Get("X-Request-ID"),
+			Err:        err,
+		}
 	}
 
 	return attemptResult{
@@ -367,15 +376,16 @@ func isRetryableTransportError(err error) bool {
 }
 
 // parseRetryAfter parses a Retry-After header value (delta-seconds or HTTP
-// date) into a duration. It returns 0 when absent or unparseable.
+// date) into a duration. It returns 0 when absent or unparseable and -1
+// when a numeric delay cannot fit in a duration. Never retry early.
 func parseRetryAfter(v string) time.Duration {
 	v = strings.TrimSpace(v)
 	if v == "" {
 		return 0
 	}
-	if secs, err := strconv.Atoi(v); err == nil {
-		if secs <= 0 {
-			return 0
+	if secs, err := strconv.ParseUint(v, 10, 64); err == nil || errors.Is(err, strconv.ErrRange) {
+		if secs > uint64((1<<63-1)/time.Second) {
+			return -1
 		}
 		return time.Duration(secs) * time.Second
 	}

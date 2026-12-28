@@ -83,17 +83,7 @@ export async function requestEnvelope<D>(
 
     const headerRequestId = response.headers.get("x-request-id") ?? undefined;
 
-    let rawText: string;
-    try {
-      rawText = await response.text();
-    } catch (err) {
-      // The server responded (and may have billed) but the body read failed.
-      // Never retry this — it is not billing-safe.
-      throw new TransportError("failed to read response body", {
-        cause: err,
-        retryable: false,
-      });
-    }
+    const rawText = await readBody(response, () => response.text());
 
     let json: unknown;
     if (rawText.length > 0) {
@@ -105,7 +95,7 @@ export async function requestEnvelope<D>(
     }
 
     if (response.ok || response.status === 202) {
-      return normalizeEnvelope<D>(response.status, json, headerRequestId);
+      return normalizeEnvelope<D>(response.status, json, headerRequestId, method === "POST" && path.endsWith("/run"));
     }
 
     const apiError = errorFromResponse(response.status, json, rawText, headerRequestId);
@@ -120,6 +110,18 @@ export async function requestEnvelope<D>(
   }
 }
 
+// A body failure after headers is an unknown outcome, even on HTTP 200.
+async function readBody<T>(response: Response, read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (cause) {
+    throw new TransportError("Failed to read response body", {
+      cause,
+      requestId: response.headers.get("x-request-id") ?? undefined,
+    });
+  }
+}
+
 /** Return the wire response unchanged. Never replay a write on this path. */
 export async function requestRaw<B extends boolean>(
   cfg: HttpConfig, method: "GET" | "POST" | "DELETE", path: string, body: unknown,
@@ -128,17 +130,18 @@ export async function requestRaw<B extends boolean>(
   if (binary) headers.Accept = "*/*";
   const response = await doFetch(cfg, method, cfg.baseUrl + path, body, undefined, headers);
   if (binary && response.ok) {
-    return new Uint8Array(await response.arrayBuffer()) as B extends true ? Uint8Array : never;
+    return new Uint8Array(await readBody(response, () => response.arrayBuffer())) as B extends true ? Uint8Array : never;
   }
-  const text = await response.text();
+  const requestId = response.headers.get("x-request-id") ?? undefined;
+  const text = await readBody(response, () => response.text());
   let json;
   try {
     json = JSON.parse(text);
   } catch {
-    if (response.ok) throw new TransportError("Invalid JSON response", { retryable: false });
+    if (response.ok) throw new TransportError("Invalid JSON response", { requestId });
   }
   if (!response.ok || json?.status === "error") {
-    throw errorFromResponse(response.status, json, text, response.headers.get("x-request-id") ?? undefined);
+    throw errorFromResponse(response.status, json, text, requestId);
   }
   return json;
 }
@@ -205,22 +208,35 @@ function normalizeEnvelope<D>(
   status: number,
   json: unknown,
   headerRequestId: string | undefined,
+  dispatch: boolean,
 ): Envelope<D> {
-  const obj =
-    json && typeof json === "object" ? (json as Record<string, unknown>) : {};
-  const requestId =
-    typeof obj.request_id === "string" ? obj.request_id : headerRequestId ?? "";
-  const data = obj.data as D;
+  const obj = json && typeof json === "object" ? (json as Record<string, unknown>) : {};
+  if (obj.status === "error" || obj.error != null) {
+    throw errorFromResponse(status, json, "", headerRequestId);
+  }
 
-  if (obj.status === "queued" || status === 202) {
-    return { status: "queued", request_id: requestId, data };
+  const requestId = typeof obj.request_id === "string" && obj.request_id
+    ? obj.request_id : headerRequestId;
+  if (!obj.data || typeof obj.data !== "object" || Array.isArray(obj.data)) {
+    throw new TransportError("Missing or invalid response data", { requestId });
+  }
+  const data = obj.data as D;
+  if (dispatch && obj.status === "queued" && status === 202) {
+    const runId = (obj.data as Record<string, unknown>).run_id;
+    if (typeof runId !== "string" || !runId.trim()) {
+      throw new TransportError("Missing dispatch run ID", { requestId });
+    }
+    return { status: "queued", request_id: requestId ?? "", data };
+  }
+  if (dispatch || obj.status !== "completed" || status !== 200 ||
+      typeof obj.credits_used !== "number" || typeof obj.credits_remaining !== "number") {
+    throw new TransportError("Invalid response envelope", { requestId });
   }
   return {
     status: "completed",
-    request_id: requestId,
-    credits_used: typeof obj.credits_used === "number" ? obj.credits_used : 0,
-    credits_remaining:
-      typeof obj.credits_remaining === "number" ? obj.credits_remaining : 0,
+    request_id: requestId ?? "",
+    credits_used: obj.credits_used,
+    credits_remaining: obj.credits_remaining,
     data,
   };
 }

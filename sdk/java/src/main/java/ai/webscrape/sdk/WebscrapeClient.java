@@ -159,30 +159,41 @@ public final class WebscrapeClient {
     // ----------------------------------------------------------- send + retry (pkg)
 
     <D> CompletableFuture<WebscrapeResponse<D>> sendAsync(HttpRequest request, Class<D> dataType) {
-        return attempt(request, 0, resp -> parseEnvelope(resp, dataType));
+        return sendAsync(request, dataType, null);
     }
 
-    private <T> CompletableFuture<T> attempt(HttpRequest request, int attemptNo, Function<HttpResponse<byte[]>, T> parser) {
+    <D> CompletableFuture<WebscrapeResponse<D>> sendAsync(HttpRequest request, Class<D> dataType, Long deadlineNanos) {
+        return attempt(request, 0, resp -> parseEnvelope(resp, dataType), deadlineNanos);
+    }
+
+    private <T> CompletableFuture<T> attempt(HttpRequest request, int attemptNo,
+                                             Function<HttpResponse<byte[]>, T> parser, Long deadlineNanos) {
         return httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray())
-                .handle((response, error) -> route(request, attemptNo, parser, response, error))
+                .handle((response, error) -> route(request, attemptNo, parser, response, error, deadlineNanos))
                 .thenCompose(Function.identity());
     }
 
     private <T> CompletableFuture<T> route(HttpRequest request, int attemptNo,
                                            Function<HttpResponse<byte[]>, T> parser,
-                                           HttpResponse<byte[]> response, Throwable error) {
+                                           HttpResponse<byte[]> response, Throwable error, Long deadlineNanos) {
         boolean canRetry = "GET".equals(request.method()) && attemptNo < maxRetries;
         if (error != null) {
             Throwable cause = unwrap(error);
             if (canRetry && isRetryableTransport(cause)) {
-                return retry(request, attemptNo, parser, null);
+                return retry(request, attemptNo, parser, null, deadlineNanos);
             }
             return CompletableFuture.failedFuture(mapTransport(cause));
         }
 
         int status = response.statusCode();
         if (canRetry && isRetryableStatus(status)) {
-            return retry(request, attemptNo, parser, retryAfterMillis(response));
+            Long delay = retryAfterMillis(response);
+            // Return the original error instead of shortening the server's wait
+            // or scheduling a retry outside the polling budget.
+            if (delay == null || (delay <= BACKOFF_CAP_MILLIS &&
+                    (deadlineNanos == null || TimeUnit.MILLISECONDS.toNanos(delay) < deadlineNanos - System.nanoTime()))) {
+                return retry(request, attemptNo, parser, delay, deadlineNanos);
+            }
         }
 
         // Terminal attempt: parse to a success response or throw the typed error.
@@ -194,11 +205,12 @@ public final class WebscrapeClient {
     }
 
     private <T> CompletableFuture<T> retry(HttpRequest request, int attemptNo,
-                                           Function<HttpResponse<byte[]>, T> parser, Long retryAfterMillis) {
+                                           Function<HttpResponse<byte[]>, T> parser, Long retryAfterMillis,
+                                           Long deadlineNanos) {
         long delay = backoff.delayMillis(attemptNo, retryAfterMillis);
         Executor delayed = CompletableFuture.delayedExecutor(delay, TimeUnit.MILLISECONDS);
         return CompletableFuture.supplyAsync(() -> null, delayed)
-                .thenCompose(ignored -> attempt(request, attemptNo + 1, parser));
+                .thenCompose(ignored -> attempt(request, attemptNo + 1, parser, deadlineNanos));
     }
 
     private static boolean isRetryableStatus(int status) {
