@@ -40,7 +40,7 @@ public final class SmartBrowse {
     public CompletableFuture<WebscrapeResponse<SmartBrowseRunDispatch>> runAsync(
             String recipeId, Map<String, String> inputs) {
         String path = "/smartbrowse/recipes/" + Api.resourceId(recipeId) + "/run";
-        return client.sendOnce(inputs == null || inputs.isEmpty()
+        return client.sendAsync(inputs == null || inputs.isEmpty()
                 ? client.postEmpty(path)
                 : client.postJson(path, Json.write(Map.of("inputs", inputs))), SmartBrowseRunDispatch.class);
     }
@@ -117,7 +117,8 @@ public final class SmartBrowse {
 
     private CompletableFuture<WebscrapeResponse<SmartBrowseRun>> poll(
             String runId, long intervalMillis, long deadlineNanos, Duration timeout) {
-        return getRunAsync(runId).thenCompose(response -> {
+        return client.sendAsync(client.get("/smartbrowse/runs/" + Api.resourceId(runId)),
+                SmartBrowseRun.class, deadlineNanos).thenCompose(response -> {
             SmartBrowseRun run = response.getData();
             RunStatus status = run == null ? RunStatus.UNKNOWN : run.getRunStatus();
 
@@ -133,13 +134,14 @@ public final class SmartBrowse {
                 return CompletableFuture.failedFuture(new WaitTimeoutException(run, timeout));
             }
 
-            long remainingMillis = Math.max(0L, (deadlineNanos - now) / 1_000_000L);
-            long sleepMillis = Math.min(intervalMillis, remainingMillis);
+            long sleepNanos = Math.min(TimeUnit.MILLISECONDS.toNanos(intervalMillis), deadlineNanos - now);
             long nextInterval = Math.min((long) (intervalMillis * POLL_GROWTH), POLL_CAP_MILLIS);
 
-            Executor delayed = CompletableFuture.delayedExecutor(sleepMillis, TimeUnit.MILLISECONDS);
+            Executor delayed = CompletableFuture.delayedExecutor(sleepNanos, TimeUnit.NANOSECONDS);
             return CompletableFuture.supplyAsync(() -> null, delayed)
-                    .thenCompose(ignored -> poll(runId, nextInterval, deadlineNanos, timeout));
+                    .thenCompose(ignored -> System.nanoTime() >= deadlineNanos
+                            ? CompletableFuture.failedFuture(new WaitTimeoutException(run, timeout))
+                            : poll(runId, nextInterval, deadlineNanos, timeout));
         });
     }
 }

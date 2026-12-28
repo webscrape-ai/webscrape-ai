@@ -17,8 +17,7 @@ DEFAULT_MAX_RETRIES = 2
 
 USER_AGENT = f"webscrape-ai-python/{__version__}"
 
-# Retryable HTTP statuses. Failed and rate-limited requests are never charged,
-# so retrying them is always safe.
+# Only typed GET requests can retry these statuses.
 RETRYABLE_STATUS = frozenset({429, 500, 502, 503})
 
 # Exponential backoff with full jitter: delay = uniform(0, min(base * 2**n, cap)).

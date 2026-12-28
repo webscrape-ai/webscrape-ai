@@ -102,7 +102,11 @@ impl Inner {
         let delay = transport::parse_retry_after(
             transport::header_str(response.headers(), "retry-after").as_deref(),
         );
-        let bytes = response.bytes().map_err(Error::Transport)?;
+        let bytes = response.bytes().map_err(|source| Error::ResponseBody {
+            status: status.as_u16(),
+            request_id: id.clone(),
+            source,
+        })?;
         if !status.is_success() {
             transport::process_response::<Value>(status.as_u16(), id, delay, &bytes)?;
         }
@@ -115,11 +119,20 @@ impl Inner {
         path: String,
         body: Option<Value>,
     ) -> Result<Response<T>> {
-        // A dispatch may already have started a billable run.
-        let max_retries = if method == Method::POST && path.ends_with("/run") {
-            0
-        } else {
+        self.execute_until(method, path, body, None)
+    }
+
+    fn execute_until<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: String,
+        body: Option<Value>,
+        deadline: Option<Instant>,
+    ) -> Result<Response<T>> {
+        let max_retries = if method == Method::GET {
             self.max_retries
+        } else {
+            0
         };
         let mut attempt = 0u32;
 
@@ -138,11 +151,17 @@ impl Inner {
                     let retry_after = transport::parse_retry_after(
                         transport::header_str(resp.headers(), "retry-after").as_deref(),
                     );
-                    let bytes = resp.bytes().map_err(Error::Transport)?;
+                    let bytes = resp.bytes().map_err(|source| Error::ResponseBody {
+                        status,
+                        request_id: request_id_header.clone(),
+                        source,
+                    })?;
 
-                    if transport::is_retryable_status(status) && attempt < max_retries {
+                    if transport::is_retryable_status(status)
+                        && attempt < max_retries
+                        && wait_before_retry(attempt + 1, retry_after, deadline)
+                    {
                         attempt += 1;
-                        std::thread::sleep(transport::backoff_delay(attempt, retry_after));
                         continue;
                     }
                     return transport::process_response::<T>(
@@ -156,9 +175,11 @@ impl Inner {
                     if e.is_timeout() {
                         return Err(Error::Timeout(self.timeout));
                     }
-                    if transport::is_retryable_send_error(&e) && attempt < max_retries {
+                    if transport::is_retryable_send_error(&e)
+                        && attempt < max_retries
+                        && wait_before_retry(attempt + 1, None, deadline)
+                    {
                         attempt += 1;
-                        std::thread::sleep(transport::backoff_delay(attempt, None));
                         continue;
                     }
                     return Err(Error::Transport(e));
@@ -166,6 +187,19 @@ impl Inner {
             }
         }
     }
+}
+
+fn wait_before_retry(
+    attempt: u32,
+    retry_after: Option<Duration>,
+    deadline: Option<Instant>,
+) -> bool {
+    let delay = transport::backoff_delay(attempt, retry_after);
+    if !transport::can_wait(delay, deadline) {
+        return false;
+    }
+    std::thread::sleep(delay);
+    transport::can_wait(Duration::ZERO, deadline)
 }
 
 /// The SmartBrowse method namespace, obtained via [`Client::smartbrowse`].
@@ -213,9 +247,15 @@ impl SmartBrowse<'_> {
     ) -> Result<Response<SmartBrowseRun>> {
         let start = Instant::now();
         let mut interval = opts.poll_interval;
+        let deadline = start.checked_add(opts.timeout);
+        transport::validate_id(run_id)?;
 
         loop {
-            let resp = self.get_run(run_id)?;
+            let path = format!("/smartbrowse/runs/{run_id}");
+            let resp: Response<SmartBrowseRun> =
+                self.client
+                    .0
+                    .execute_until(Method::GET, path, None, deadline)?;
             match resp.data.run_status {
                 RunStatus::Completed => return Ok(resp),
                 RunStatus::Failed | RunStatus::Cancelled => {
@@ -229,6 +269,9 @@ impl SmartBrowse<'_> {
             }
             let remaining = opts.timeout.saturating_sub(start.elapsed());
             std::thread::sleep(interval.min(remaining));
+            if start.elapsed() >= opts.timeout {
+                return Err(Error::WaitTimeout { last: resp.data });
+            }
             interval = interval.mul_f64(1.5).min(MAX_POLL_INTERVAL);
         }
     }
@@ -278,7 +321,7 @@ impl ClientBuilder {
         self
     }
 
-    /// Set the maximum number of retries (default 2; 0 disables).
+    /// Set the maximum number of typed GET retries (default 2; 0 disables).
     pub fn max_retries(mut self, max_retries: u32) -> Self {
         self.max_retries = Some(max_retries);
         self
@@ -303,6 +346,8 @@ impl ClientBuilder {
         let http = match self.http_client {
             Some(c) => c,
             None => reqwest::blocking::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
                 .build()
                 .map_err(|e| Error::Config(format!("failed to build HTTP client: {e}")))?,
         };

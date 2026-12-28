@@ -7,7 +7,7 @@ package ai.webscrape.sdk;
  * <p>Subtypes:</p>
  * <ul>
  *   <li>{@link WebscrapeApiException} and its family — the server returned an error envelope.</li>
- *   <li>{@link TransportException} — the request never reached (or could not leave) the client.</li>
+ *   <li>{@link TransportException} — a connection or response failed. The outcome may be unknown.</li>
  *   <li>{@link WebscrapeTimeoutException} — the per-request deadline elapsed.</li>
  *   <li>{@link RunFailedException} / {@link WaitTimeoutException} — SmartBrowse wait-helper outcomes.</li>
  * </ul>

@@ -233,20 +233,20 @@ def test_unknown_code_is_generic_api_error():
 
 def test_retry_429_then_200_succeeds():
     client, cap = make_client(
-        sequence([(429, ERR_RATE_LIMITED_SB), (200, SCRAPE_OK)]), max_retries=2
+        sequence([(429, ERR_RATE_LIMITED_SB), (200, USAGE_OK)]), max_retries=2
     )
     with client:
-        resp = client.scrape(website_url="https://example.com")
-    assert resp.credits_used == 1
+        resp = client.smartbrowse.usage()
+    assert resp.credits_used == 0
     assert len(cap.requests) == 2                   # one retry
 
 
 def test_no_retry_when_disabled():
     client, cap = make_client(
-        sequence([(429, ERR_RATE_LIMITED_SB), (200, SCRAPE_OK)]), max_retries=0
+        sequence([(429, ERR_RATE_LIMITED_SB), (200, USAGE_OK)]), max_retries=0
     )
     with client, pytest.raises(ws.RateLimitError):
-        client.scrape(website_url="https://example.com")
+        client.smartbrowse.usage()
     assert len(cap.requests) == 1                   # surfaced immediately
 
 
@@ -262,8 +262,40 @@ def test_400_is_not_retried():
 def test_retry_exhausted_surfaces_last_error():
     client, cap = make_client(static(503, ERR_SERVICE_UNAVAILABLE), max_retries=2)
     with client, pytest.raises(ws.ServerError):
-        client.scrape(website_url="https://example.com")
+        client.smartbrowse.usage()
     assert len(cap.requests) == 3                   # initial + 2 retries
+
+
+@pytest.mark.parametrize("status", [402, 409, 429, 500, 502, 503])
+def test_scrape_single_attempt(status):
+    code = "settlement_unconfirmed" if status == 409 else "failed"
+    client, cap = make_client(
+        static(status, {"status": "error", "error": {"code": code}}), max_retries=2
+    )
+    with client:
+        with pytest.raises(ws.APIError) as exc:
+            client.scrape(html="<p>sample</p>")
+    assert len(cap.requests) == 1
+    assert exc.value.status_code == status
+    assert exc.value.request_id == "req_hdr"
+    assert exc.value.code == code
+
+
+def test_redirects_disabled_on_injected_client():
+    import httpx
+
+    requests = []
+
+    def redirect(request):
+        requests.append(request)
+        return httpx.Response(307, headers={"Location": "/redirect"})
+
+    with httpx.Client(transport=httpx.MockTransport(redirect), follow_redirects=True) as http:
+        with ws.Client(api_key=API_KEY, http_client=http) as client:
+            with pytest.raises(ws.APIError) as exc:
+                client.scrape(html="<p>sample</p>")
+    assert exc.value.status_code == 307
+    assert len(requests) == 1
 
 
 # --- §6.7 wait_for_run ----------------------------------------------------
@@ -350,12 +382,12 @@ def test_connection_error_wrapped_and_retried():
             raise httpx.ConnectError("connection refused")
         from conftest import response
 
-        return response(200, SCRAPE_OK)
+        return response(200, USAGE_OK)
 
     http = httpx.Client(transport=httpx.MockTransport(handler))
     with ws.Client(api_key=API_KEY, http_client=http, max_retries=2) as client:
-        resp = client.scrape(website_url="https://example.com")
-    assert resp.credits_used == 1
+        resp = client.smartbrowse.usage()
+    assert resp.credits_used == 0
     assert calls["n"] == 2                          # connect failure retried
 
 

@@ -112,8 +112,7 @@ class _BaseClient:
 
     @staticmethod
     def _is_connect_failure(exc: Exception) -> bool:
-        # Connection-establishment failures never reached the server, so retrying
-        # them is always safe. Read/write timeouts and read errors are not retried.
+        # Only GETs can retry connection failures. Never retry a failed body read.
         return isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout))
 
     @staticmethod
@@ -155,7 +154,7 @@ class _BaseClient:
 
         if isinstance(payload, dict):
             rid = payload.get("request_id")
-            if isinstance(rid, str):
+            if isinstance(rid, str) and rid:
                 request_id = rid
             err = payload.get("error")
             if isinstance(err, dict):

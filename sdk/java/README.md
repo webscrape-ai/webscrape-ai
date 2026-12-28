@@ -4,7 +4,7 @@ Official Java client for the [webscrape.ai](https://webscrape.ai) API. Use typed
 
 - Java 11+, single runtime dependency (Jackson databind). HTTP via the JDK's `java.net.http.HttpClient`.
 - Synchronous and `...Async()` (`CompletableFuture`) methods.
-- Automatic, billing-safe retry with backoff on 429/5xx and connection failures.
+- Automatic retries with backoff for typed reads.
 - A `runAndWait` helper that collapses SmartBrowse dispatch + polling into one call.
 - Typed exceptions you can branch on.
 
@@ -35,7 +35,9 @@ Use a source checkout for changes ahead of the latest package release.
 
 For named SmartBrowse inputs, use `client.smartBrowse().run(recipeId, Map.of("query", "lamp"))`.
 Each dispatch can start a paid run. Check history after an uncertain response.
-Automatic retries apply to typed extraction and read calls only.
+This source revision makes one attempt for Scrape, SmartScraper and all writes,
+even when retries are enabled. On older packages, disable retries to prevent
+automatic extraction retries.
 
 ## Authentication
 
@@ -128,6 +130,29 @@ Async futures **complete exceptionally with the same exceptions** as the sync me
 Because that is how `CompletableFuture` works, `join()` surfaces them wrapped in a
 `CompletionException` and `get()` wrapped in an `ExecutionException` — unwrap `getCause()`.
 
+## Charges and uncertain responses
+
+A confirmed HTTP 402 means this request was uncharged. HTTP 409
+`settlement_unconfirmed` means the work and charge may have committed.
+Do not retry either response. A timeout, lost reply or intermediary 502/503
+can also hide a completed operation. For Browse, `409 session_closed` can
+follow paid activation. Keep the activation details and do not replay it.
+
+Keep the top-level `request_id` or `X-Request-ID` for support. For Browse
+session creation, keep the original `Idempotency-Key` and body if you used one.
+Check the result, run or session history and receipt under the same account.
+If the outcome is unclear, ask support to compare the request audit and credit
+ledger before submitting new work.
+
+- A blocked page (`422 page_blocked`) costs nothing. Automatic slowdowns
+  (HTTP 429 with `site_slowed` or `account_slowed` in `error.details.reason`)
+  are free. Wait for `Retry-After`.
+- A blank SmartScraper URL result with `no_data_found` costs zero, even with
+  stealth or a cached page. Supplied HTML or Markdown, screenshots and browser
+  controls use the usual rate. A confirmed empty list is a regular result.
+- For `possible_field_mismatch`, check the field at the warning's `path` against
+  the source. The returned value is unchanged.
+
 ## Error handling
 
 Every failure is an unchecked `WebscrapeException`. Server error envelopes become typed
@@ -147,7 +172,7 @@ try {
     System.out.println("bad API key");
 } catch (WebscrapeApiException e) {
     // any other/unknown API error — raw code is still available
-    System.out.println("api error " + e.getStatusCode() + " / " + e.getCode());
+    System.out.println("api error " + e.getCode() + ", request ID " + e.getRequestId());
 } catch (WebscrapeException e) {
     // transport, timeout, run-failed, wait-timeout
     System.out.println("client error: " + e.getMessage());
@@ -168,12 +193,14 @@ generic `WebscrapeApiException` for unknown codes. Plus `TransportException`,
 | `apiKey(String)` | `WEBSCRAPE_API_KEY` env var | required (via option or env) |
 | `baseUrl(String)` | `https://api.webscrape.ai/v1` | trailing slash tolerated |
 | `timeout(Duration)` | 180s | per request |
-| `maxRetries(int)` | 2 | up to 3 attempts; 0 disables |
+| `maxRetries(int)` | 2 | typed GETs only, up to 3 attempts, 0 disables |
 | `httpClient(HttpClient)` | built-in | supply your own for proxy/TLS/executor |
 
-Retries fire on HTTP 429/500/502/503 and connection-establishment failures only (the
-billing-safe set — a failed request is never charged), with exponential backoff + full jitter
-capped at 30s, honoring `Retry-After` when present.
+Only typed SmartBrowse reads can retry HTTP 429, 500, 502, 503 or connection
+failures. They use exponential backoff with full jitter up to 30 seconds and
+honor `Retry-After` in seconds. If the server asks for more than 30 seconds
+or the wait would reach the polling deadline, the SDK returns the original error.
+Disable retries and redirects in custom transports and proxies that could replay a write.
 
 ## Examples
 

@@ -166,21 +166,21 @@ async def test_unknown_code_generic():
 
 async def test_retry_429_then_200():
     client, cap = make_async_client(
-        sequence([(429, ERR_RATE_LIMITED_SB), (200, SCRAPE_OK)]), max_retries=2
+        sequence([(429, ERR_RATE_LIMITED_SB), (200, USAGE_OK)]), max_retries=2
     )
     async with client:
-        resp = await client.scrape(website_url="https://example.com")
-    assert resp.credits_used == 1
+        resp = await client.smartbrowse.usage()
+    assert resp.credits_used == 0
     assert len(cap.requests) == 2
 
 
 async def test_no_retry_when_disabled():
     client, cap = make_async_client(
-        sequence([(429, ERR_RATE_LIMITED_SB), (200, SCRAPE_OK)]), max_retries=0
+        sequence([(429, ERR_RATE_LIMITED_SB), (200, USAGE_OK)]), max_retries=0
     )
     async with client:
         with pytest.raises(ws.RateLimitError):
-            await client.scrape(website_url="https://example.com")
+            await client.smartbrowse.usage()
     assert len(cap.requests) == 1
 
 
@@ -192,6 +192,38 @@ async def test_400_not_retried():
         with pytest.raises(ws.BadRequestError):
             await client.scrape(website_url="https://example.com")
     assert len(cap.requests) == 1
+
+
+@pytest.mark.parametrize("status", [402, 409, 429, 500, 502, 503])
+async def test_scrape_single_attempt(status):
+    code = "settlement_unconfirmed" if status == 409 else "failed"
+    client, cap = make_async_client(
+        static(status, {"status": "error", "error": {"code": code}}), max_retries=2
+    )
+    async with client:
+        with pytest.raises(ws.APIError) as exc:
+            await client.scrape(html="<p>sample</p>")
+    assert len(cap.requests) == 1
+    assert exc.value.status_code == status
+    assert exc.value.request_id == "req_hdr"
+    assert exc.value.code == code
+
+
+async def test_redirects_disabled_on_injected_client():
+    import httpx
+
+    requests = []
+
+    def redirect(request):
+        requests.append(request)
+        return httpx.Response(307, headers={"Location": "/redirect"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(redirect), follow_redirects=True) as http:
+        async with ws.AsyncClient(api_key=API_KEY, http_client=http) as client:
+            with pytest.raises(ws.APIError) as exc:
+                await client.scrape(html="<p>sample</p>")
+    assert exc.value.status_code == 307
+    assert len(requests) == 1
 
 
 # --- §6.7 wait_for_run ----------------------------------------------------
@@ -272,12 +304,12 @@ async def test_connect_error_retried():
         calls["n"] += 1
         if calls["n"] == 1:
             raise httpx.ConnectError("refused")
-        return response(200, SCRAPE_OK)
+        return response(200, USAGE_OK)
 
     http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     async with ws.AsyncClient(api_key=API_KEY, http_client=http, max_retries=2) as client:
-        resp = await client.scrape(website_url="https://example.com")
-    assert resp.credits_used == 1
+        resp = await client.smartbrowse.usage()
+    assert resp.credits_used == 0
     assert calls["n"] == 2
 
 

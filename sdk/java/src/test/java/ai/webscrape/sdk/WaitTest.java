@@ -75,6 +75,15 @@ class WaitTest {
     }
 
     @Test
+    void noPollAfterSleepingToDeadline() {
+        enqueueRun("running");
+        enqueueRun("completed");
+        WaitOptions opts = WaitOptions.builder().timeout(Duration.ofMillis(25)).build();
+        assertThrows(WaitTimeoutException.class, () -> client.smartBrowse().waitForRun("run1", opts));
+        assertEquals(1, server.requestCount());
+    }
+
+    @Test
     void deadlineRaisesWaitTimeoutCarryingLastRun() {
         // Server always returns running; a short timeout forces a WaitTimeoutException.
         for (int i = 0; i < 50; i++) {

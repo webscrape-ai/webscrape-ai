@@ -201,10 +201,7 @@ func (s *SmartBrowseAPI) RunWithInputs(ctx context.Context, recipeID string, inp
 	}
 	var data SmartBrowseDispatchData
 	path := "/smartbrowse/recipes/" + recipeID + "/run"
-	// A replay can start paid work even when the response is lost.
-	client := *s.client
-	client.maxRetries = 0
-	meta, err := client.call(ctx, http.MethodPost, path, body, &data)
+	meta, err := s.client.call(ctx, http.MethodPost, path, body, &data)
 	if err != nil {
 		return nil, err
 	}

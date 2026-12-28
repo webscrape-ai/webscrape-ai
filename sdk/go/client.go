@@ -73,7 +73,7 @@ func WithTimeout(d time.Duration) Option {
 	return func(c *Client) { c.timeout = d }
 }
 
-// WithMaxRetries sets the maximum number of retries (default 2, i.e. up to 3
+// WithMaxRetries sets the maximum number of typed GET retries (default 2, up to 3
 // attempts). 0 disables retries. Negative values are clamped to 0.
 func WithMaxRetries(n int) Option {
 	return func(c *Client) { c.maxRetries = n }
@@ -116,7 +116,9 @@ func New(opts ...Option) (*Client, error) {
 		c.maxRetries = 0
 	}
 	if c.httpClient == nil {
-		c.httpClient = &http.Client{}
+		c.httpClient = &http.Client{
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
 	}
 	c.baseURL = strings.TrimRight(c.baseURL, "/")
 	c.API = &API{client: c}
@@ -197,12 +199,20 @@ func (c *Client) do(ctx context.Context, method, path string, reqBody any) (atte
 	}
 
 	url := c.baseURL + path
-	maxAttempts := c.maxRetries + 1
+	maxAttempts := 1
+	if method == http.MethodGet {
+		maxAttempts += c.maxRetries
+	}
 	var lastErr error
 
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		res, err := c.doAttempt(ctx, method, url, payload, nil)
 		if err != nil {
+			// Preserve the support ID even if the caller cancelled during the read.
+			var bodyErr *ResponseBodyError
+			if errors.As(err, &bodyErr) {
+				return attemptResult{}, err
+			}
 			// Caller cancelled or its deadline elapsed: stop and pass through.
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return attemptResult{}, ctxErr
@@ -217,7 +227,7 @@ func (c *Client) do(ctx context.Context, method, path string, reqBody any) (atte
 			return attemptResult{}, fmt.Errorf("webscrape: request failed: %w", err)
 		}
 
-		if attempt < maxAttempts-1 && isRetryableStatus(res.status) {
+		if attempt < maxAttempts-1 && res.retryAfter >= 0 && isRetryableStatus(res.status) {
 			if werr := c.waitBackoff(ctx, attempt, res.retryAfter); werr != nil {
 				return attemptResult{}, werr
 			}
@@ -242,6 +252,15 @@ func (c *Client) doAttempt(ctx context.Context, method, url string, payload []by
 	if err != nil {
 		return attemptResult{}, fmt.Errorf("build request: %w", err)
 	}
+	// An Idempotency-Key can otherwise make a buffered POST replayable
+	// by the standard transport on a reused connection.
+	if method != http.MethodGet {
+		req.GetBody = nil
+		if _, keyed := extra["Idempotency-Key"]; payload == nil && keyed {
+			// A nil body also permits replay of a keyed request.
+			req.Body = io.NopCloser(bytes.NewReader(nil))
+		}
+	}
 	req.Header.Set("X-API-Key", c.apiKey)
 	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set("Accept", "application/json")
@@ -262,7 +281,11 @@ func (c *Client) doAttempt(ctx context.Context, method, url string, payload []by
 	if err != nil {
 		// The request reached the server but the body read failed mid-stream,
 		// so it is not safe to retry; surface the error instead.
-		return attemptResult{}, fmt.Errorf("read response body: %w", err)
+		return attemptResult{}, &ResponseBodyError{
+			StatusCode: resp.StatusCode,
+			RequestID:  resp.Header.Get("X-Request-ID"),
+			Err:        err,
+		}
 	}
 
 	return attemptResult{
@@ -317,8 +340,7 @@ func (c *Client) backoffDelay(attempt int, retryAfter time.Duration) time.Durati
 	return time.Duration(c.rng() * float64(exp))
 }
 
-// isRetryableStatus reports whether an HTTP status is in the billing-safe
-// retry set (429, 500, 502, 503).
+// isRetryableStatus reports transient errors for typed GETs only.
 func isRetryableStatus(status int) bool {
 	switch status {
 	case http.StatusTooManyRequests,
@@ -332,8 +354,7 @@ func isRetryableStatus(status int) bool {
 }
 
 // isRetryableTransportError reports whether a transport error is a
-// connection-establishment failure, the only transport class that is
-// billing-safe to retry (the request demonstrably never reached the server).
+// connection-establishment failure eligible for a typed GET retry.
 // Context cancellation/deadline and mid-response failures are excluded.
 func isRetryableTransportError(err error) bool {
 	if err == nil {
@@ -355,15 +376,16 @@ func isRetryableTransportError(err error) bool {
 }
 
 // parseRetryAfter parses a Retry-After header value (delta-seconds or HTTP
-// date) into a duration. It returns 0 when absent or unparseable.
+// date) into a duration. It returns 0 when absent or unparseable and -1
+// when a numeric delay cannot fit in a duration. Never retry early.
 func parseRetryAfter(v string) time.Duration {
 	v = strings.TrimSpace(v)
 	if v == "" {
 		return 0
 	}
-	if secs, err := strconv.Atoi(v); err == nil {
-		if secs <= 0 {
-			return 0
+	if secs, err := strconv.ParseUint(v, 10, 64); err == nil || errors.Is(err, strconv.ErrRange) {
+		if secs > uint64((1<<63-1)/time.Second) {
+			return -1
 		}
 		return time.Duration(secs) * time.Second
 	}

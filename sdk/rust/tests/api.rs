@@ -365,13 +365,10 @@ async fn retry_429_then_200_succeeds() {
     );
     server.enqueue_json(
         200,
-        r#"{"status":"completed","data":{"request_id":"e"},"credits_used":1,"credits_remaining":9,"request_id":"req_ok"}"#,
+        r#"{"status":"completed","data":{"runs_used_30d":2},"credits_used":0,"credits_remaining":9,"request_id":"req_ok"}"#,
     );
 
-    let resp = client(&server, 2)
-        .scrape(ScrapeRequest::new("https://example.com"))
-        .await
-        .unwrap();
+    let resp = client(&server, 2).smartbrowse().usage().await.unwrap();
     assert_eq!(resp.request_id.as_deref(), Some("req_ok"));
     assert_eq!(server.request_count(), 2);
 }
@@ -384,12 +381,36 @@ async fn max_retries_zero_surfaces_429_immediately() {
         r#"{"status":"error","error":{"code":"rate_limited","message":"slow"},"request_id":"req_rl"}"#,
     );
 
-    let err = client(&server, 0)
-        .scrape(ScrapeRequest::new("https://example.com"))
-        .await
-        .unwrap_err();
+    let err = client(&server, 0).smartbrowse().usage().await.unwrap_err();
     assert!(api_err(err).is_rate_limited());
     assert_eq!(server.request_count(), 1);
+}
+
+#[tokio::test]
+async fn scrape_single_attempt() {
+    for status in [307, 308, 402, 409, 429, 500, 502, 503] {
+        let server = MockServer::start();
+        let code = if status == 409 {
+            "settlement_unconfirmed"
+        } else {
+            "failed"
+        };
+        let body = serde_json::json!({"status":"error", "error":{"code":code}});
+        server.enqueue(
+            MockResponse::json(status, body.to_string())
+                .header("X-Request-ID", "req_header")
+                .header("Location", "/redirect"),
+        );
+        let err = client(&server, 2)
+            .scrape(ScrapeRequest::new("https://example.com"))
+            .await
+            .unwrap_err();
+        let api = api_err(err);
+        assert_eq!(api.status(), status);
+        assert_eq!(api.kind().as_str(), code);
+        assert_eq!(api.request_id(), Some("req_header"));
+        assert_eq!(server.request_count(), 1);
+    }
 }
 
 #[tokio::test]
@@ -578,4 +599,76 @@ async fn dispatch_is_single_attempt() {
         .is_err());
     assert_eq!(server.request_count(), 1);
     assert_eq!(server.last_request().json()["inputs"]["city"], "Rome");
+}
+
+#[tokio::test]
+async fn truncated_body_keeps_request_id() {
+    let server = MockServer::start();
+    for _ in 0..2 {
+        server.enqueue(
+            MockResponse::json(200, "{")
+                .header("Content-Length", "100")
+                .header("X-Request-ID", "req_header"),
+        );
+    }
+    let c = client(&server, 2);
+    let typed = c
+        .scrape(ScrapeRequest::new("https://example.com"))
+        .await
+        .unwrap_err();
+    let raw = c
+        .api()
+        .scrape(serde_json::json!({"html":"sample"}))
+        .await
+        .unwrap_err();
+    for err in [typed, raw] {
+        assert!(
+            matches!(err, Error::ResponseBody { status: 200, request_id: Some(id), .. } if id == "req_header")
+        );
+    }
+    assert_eq!(server.request_count(), 2);
+}
+
+#[tokio::test]
+async fn server_delay_beyond_poll_deadline_stops_read() {
+    let server = MockServer::start();
+    server.enqueue(
+        MockResponse::json(429, r#"{"error":{"code":"rate_limited"}}"#).header("Retry-After", "2"),
+    );
+    let opts = WaitOptions::default().timeout(Duration::from_secs(1));
+    let err = client(&server, 2)
+        .smartbrowse()
+        .wait_for_run("r", opts)
+        .await
+        .unwrap_err();
+    assert!(err.is_rate_limited());
+    assert_eq!(server.request_count(), 1);
+}
+
+#[tokio::test]
+async fn no_jitter_retry_once_poll_budget_expires() {
+    let server = MockServer::start();
+    server.enqueue_json(503, r#"{"error":{"code":"service_unavailable"}}"#);
+    let opts = WaitOptions::default().timeout(Duration::from_nanos(1));
+    let err = client(&server, 2)
+        .smartbrowse()
+        .wait_for_run("r", opts)
+        .await
+        .unwrap_err();
+    assert_eq!(err.as_api().unwrap().status(), 503);
+    assert_eq!(server.request_count(), 1);
+}
+
+#[tokio::test]
+async fn no_poll_after_sleeping_to_deadline() {
+    let server = MockServer::start();
+    server.enqueue_json(200, running_run("k7"));
+    let opts = WaitOptions::default().timeout(Duration::from_millis(25));
+    let err = client(&server, 2)
+        .smartbrowse()
+        .wait_for_run("k7", opts)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::WaitTimeout { .. }));
+    assert_eq!(server.request_count(), 1);
 }

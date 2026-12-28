@@ -24,26 +24,20 @@ final class ErrorFactory {
         String requestId = headerReqId;
 
         if (root != null) {
+            String envelopeReqId = Json.text(root, "request_id");
+            if (envelopeReqId != null && !envelopeReqId.isEmpty()) {
+                requestId = envelopeReqId;
+            }
             JsonNode error = root.get("error");
             if (error != null && error.isObject()) {
                 // Standard error envelope.
                 code = Json.text(error, "code");
                 message = Json.text(error, "message");
                 details = error.get("details");
-                String envelopeReqId = Json.text(root, "request_id");
-                if (envelopeReqId != null) {
-                    requestId = envelopeReqId;
-                }
             } else if (error != null && error.isTextual()) {
                 // Authentication failures may return a plain {"error": "<message>"} body instead
                 // of the standard envelope; both shapes are handled.
                 message = error.asText();
-            } else {
-                // Some other JSON shape; still try to salvage a request id.
-                String envelopeReqId = Json.text(root, "request_id");
-                if (envelopeReqId != null) {
-                    requestId = envelopeReqId;
-                }
             }
         }
 

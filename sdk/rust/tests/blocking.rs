@@ -6,7 +6,7 @@ mod common;
 
 use std::time::Duration;
 
-use common::MockServer;
+use common::{MockResponse, MockServer};
 use webscrape_ai::blocking::Client;
 use webscrape_ai::{Error, ScrapeRequest, WaitOptions};
 
@@ -44,6 +44,17 @@ fn blocking_scrape_happy_path() {
         req.header("user-agent"),
         Some(concat!("webscrape-ai-rust/", env!("CARGO_PKG_VERSION")))
     );
+}
+
+#[test]
+fn blocking_single_attempt_after_intermediary_error() {
+    let server = MockServer::start();
+    server.enqueue_json(503, "{}");
+    let err = client(&server, 2)
+        .scrape(ScrapeRequest::new("https://example.com"))
+        .unwrap_err();
+    assert!(matches!(err, Error::Api(api) if api.status() == 503));
+    assert_eq!(server.request_count(), 1);
 }
 
 #[test]
@@ -90,4 +101,58 @@ fn blocking_wait_for_run_completes() {
     assert_eq!(resp.data.run_status, webscrape_ai::RunStatus::Completed);
     assert_eq!(resp.data.pages_extracted, Some(2));
     assert_eq!(server.request_count(), 2);
+}
+
+#[test]
+fn truncated_body_keeps_request_id() {
+    let server = MockServer::start();
+    for _ in 0..2 {
+        server.enqueue(
+            MockResponse::json(200, "{")
+                .header("Content-Length", "100")
+                .header("X-Request-ID", "req_header"),
+        );
+    }
+    let c = client(&server, 2);
+    let typed = c
+        .scrape(ScrapeRequest::new("https://example.com"))
+        .unwrap_err();
+    let raw = c
+        .api()
+        .scrape(serde_json::json!({"html":"sample"}))
+        .unwrap_err();
+    for err in [typed, raw] {
+        assert!(
+            matches!(err, Error::ResponseBody { status: 200, request_id: Some(id), .. } if id == "req_header")
+        );
+    }
+    assert_eq!(server.request_count(), 2);
+}
+
+#[test]
+fn server_delay_beyond_poll_deadline_stops_read() {
+    let server = MockServer::start();
+    server.enqueue(
+        MockResponse::json(429, r#"{"error":{"code":"rate_limited"}}"#).header("Retry-After", "2"),
+    );
+    let opts = WaitOptions::default().timeout(Duration::from_secs(1));
+    let err = client(&server, 2)
+        .smartbrowse()
+        .wait_for_run("r", opts)
+        .unwrap_err();
+    assert!(err.is_rate_limited());
+    assert_eq!(server.request_count(), 1);
+}
+
+#[test]
+fn no_jitter_retry_once_poll_budget_expires() {
+    let server = MockServer::start();
+    server.enqueue_json(503, r#"{"error":{"code":"service_unavailable"}}"#);
+    let opts = WaitOptions::default().timeout(Duration::from_nanos(1));
+    let err = client(&server, 2)
+        .smartbrowse()
+        .wait_for_run("r", opts)
+        .unwrap_err();
+    assert_eq!(err.as_api().unwrap().status(), 503);
+    assert_eq!(server.request_count(), 1);
 }

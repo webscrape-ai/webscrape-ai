@@ -24,8 +24,7 @@ struct RawEnvelope {
     error: Option<Value>,
 }
 
-/// HTTP statuses that are safe to retry. Failed and rate-limited requests are
-/// never charged, so retrying them is always safe.
+/// Transient statuses for typed GET requests only.
 pub(crate) fn is_retryable_status(status: u16) -> bool {
     matches!(status, 429 | 500 | 502 | 503)
 }
@@ -40,8 +39,20 @@ pub(crate) fn header_str(headers: &HeaderMap, name: &str) -> Option<String> {
 
 /// Parse a `Retry-After` header (seconds form only; HTTP-date form ignored).
 pub(crate) fn parse_retry_after(value: Option<&str>) -> Option<Duration> {
-    let secs: u64 = value?.trim().parse().ok()?;
-    Some(Duration::from_secs(secs.min(300)))
+    let raw = value?.trim();
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // An overflowing delta exceeds the maximum wait. Never fall back to jitter.
+    Some(Duration::from_secs(raw.parse().unwrap_or(u64::MAX)))
+}
+
+/// Return the original error if the requested wait exceeds our retry budget.
+pub(crate) fn can_wait(wait: Duration, deadline: Option<std::time::Instant>) -> bool {
+    wait <= Duration::from_secs(300)
+        && deadline.map_or(true, |end| {
+            wait < end.saturating_duration_since(std::time::Instant::now())
+        })
 }
 
 /// Delay before the next retry attempt (`attempt` is 1-based). Honors
@@ -99,13 +110,14 @@ pub(crate) fn process_response<T: DeserializeOwned>(
     let request_id = raw
         .as_ref()
         .and_then(|r| r.request_id.clone())
+        .filter(|id| !id.is_empty())
         .or(request_id_header);
 
     let is_error_envelope = raw
         .as_ref()
         .is_some_and(|r| r.status.as_deref() == Some("error") || r.error.is_some());
 
-    if status >= 400 || is_error_envelope {
+    if !(200..300).contains(&status) || is_error_envelope {
         return Err(Error::Api(build_api_error(
             status,
             request_id,
@@ -181,4 +193,18 @@ pub(crate) fn validate_id(id: &str) -> Result<()> {
         return Err(Error::Config("expected a resource ID".into()));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_delay_is_preserved_but_never_scheduled() {
+        let delay = parse_retry_after(Some("600"));
+        assert_eq!(delay, Some(Duration::from_secs(600)));
+        assert!(!can_wait(delay.unwrap(), None));
+        let oversized = parse_retry_after(Some("18446744073709551616")).unwrap();
+        assert!(!can_wait(oversized, None));
+    }
 }

@@ -143,7 +143,7 @@ export class RateLimitError extends APIError {
   }
 }
 
-/** `internal_error` / `service_unavailable` — server-side failure, safe to retry. */
+/** `internal_error` / `service_unavailable` — server-side failure. Check the outcome before resubmitting work. */
 export class ServerError extends APIError {
   constructor(init: ApiErrorInit) {
     super(init);
@@ -161,12 +161,15 @@ export class ConfigurationError extends WebscrapeError {
 
 /** A network-level failure (DNS, connection refused, reset, body-read error). */
 export class TransportError extends WebscrapeError {
-  /** True when the failure demonstrably happened before the request reached the server. */
+  /** True for a GET connection failure eligible for retry. */
   readonly retryable: boolean;
-  constructor(message: string, options?: { cause?: unknown; retryable?: boolean }) {
+  /** Support ID when the server sent headers before a response failure. */
+  readonly requestId: string | undefined;
+  constructor(message: string, options?: { cause?: unknown; retryable?: boolean; requestId?: string }) {
     super(message, { cause: options?.cause });
     this.name = "TransportError";
     this.retryable = options?.retryable ?? false;
+    this.requestId = options?.requestId;
   }
 }
 

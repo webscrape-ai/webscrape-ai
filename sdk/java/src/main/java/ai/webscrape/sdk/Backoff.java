@@ -16,7 +16,7 @@ interface Backoff {
 
 /**
  * Exponential backoff with full jitter and a hard cap. Honors a {@code Retry-After} header
- * when present (clamped to the cap).
+ * when present, even when the requested wait exceeds the jitter cap.
  */
 final class FullJitterBackoff implements Backoff {
 
@@ -31,7 +31,7 @@ final class FullJitterBackoff implements Backoff {
     @Override
     public long delayMillis(int attempt, Long retryAfterMillis) {
         if (retryAfterMillis != null) {
-            return Math.min(Math.max(0L, retryAfterMillis), capMillis);
+            return Math.max(0L, retryAfterMillis);
         }
         // base * 2^attempt, guarding against shift overflow, then full jitter in [0, window].
         long window;

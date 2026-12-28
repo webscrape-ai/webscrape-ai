@@ -188,7 +188,13 @@ fn handle_conn(
     if !has_content_type {
         wire.push_str("Content-Type: application/json\r\n");
     }
-    wire.push_str(&format!("Content-Length: {}\r\n", resp.body.len()));
+    if !resp
+        .headers
+        .iter()
+        .any(|(key, _)| key.eq_ignore_ascii_case("Content-Length"))
+    {
+        wire.push_str(&format!("Content-Length: {}\r\n", resp.body.len()));
+    }
     wire.push_str("Connection: close\r\n\r\n");
 
     let _ = out.write_all(wire.as_bytes());

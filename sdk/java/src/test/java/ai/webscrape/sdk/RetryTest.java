@@ -5,6 +5,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -39,13 +40,13 @@ class RetryTest {
         server.enqueueJson(429, "{\"status\":\"error\",\"error\":{\"code\":\"rate_limited\","
                 + "\"message\":\"slow down\",\"details\":{\"reason\":\"rate_limit_per_min\",\"limit_per_min\":60}},"
                 + "\"request_id\":\"req_429\"}");
-        server.enqueueJson(200, "{\"status\":\"completed\",\"data\":{\"request_id\":\"eng\",\"html\":\"ok\"},"
-                + "\"credits_used\":1,\"credits_remaining\":9,\"request_id\":\"req_ok\"}");
+        server.enqueueJson(200, "{\"status\":\"completed\",\"data\":{\"runs_used_30d\":2},"
+                + "\"credits_used\":0,\"credits_remaining\":9,\"request_id\":\"req_ok\"}");
 
-        WebscrapeResponse<ScrapeData> resp =
-                client(2).scrape(ScrapeRequest.builder("https://example.com").build());
+        WebscrapeResponse<SmartBrowseUsage> resp =
+                client(2).smartBrowse().usage();
 
-        assertEquals("ok", resp.getData().getHtml());
+        assertEquals(2, resp.getData().getRunsUsed30d());
         assertEquals(2, server.requestCount(), "one retry after the 429");
     }
 
@@ -56,11 +57,71 @@ class RetryTest {
                 + "\"request_id\":\"req_429\"}");
         // A success is queued behind it that must NOT be consumed.
         server.enqueueJson(200, "{\"status\":\"completed\",\"data\":{\"request_id\":\"eng\"},"
-                + "\"credits_used\":1,\"credits_remaining\":9,\"request_id\":\"req_ok\"}");
+                + "\"credits_used\":0,\"credits_remaining\":9,\"request_id\":\"req_ok\"}");
 
         assertThrows(RateLimitException.class,
-                () -> client(0).scrape(ScrapeRequest.builder("https://example.com").build()));
+                () -> client(0).smartBrowse().usage());
         assertEquals(1, server.requestCount(), "no retry when maxRetries=0");
+    }
+
+    @Test
+    void singleAttemptForWrites() {
+        WebscrapeClient c = client(2);
+        for (int status : new int[]{307, 308, 402, 409, 429, 500, 502, 503}) {
+            int before = server.requestCount();
+            String code = status == 409 ? "settlement_unconfirmed" : "failed";
+            server.enqueue(new MockServer.Canned(status, "{\"status\":\"error\",\"error\":{\"code\":\"" + code + "\"}}")
+                    .header("X-Request-ID", "req_header").header("Location", "/redirect"));
+            WebscrapeApiException ex = assertThrows(WebscrapeApiException.class,
+                    () -> c.scrape(ScrapeRequest.builder("https://example.com").build()));
+            assertEquals(status, ex.getStatusCode());
+            assertEquals(code, ex.getCode());
+            assertEquals("req_header", ex.getRequestId());
+            assertEquals(before + 1, server.requestCount());
+        }
+    }
+
+    @Test
+    void serverDelayBeyondRetryBudgetSurfacesRateLimit() {
+        server.enqueue(new MockServer.Canned(429, "{\"error\":{\"code\":\"rate_limited\"}}")
+                .header("Retry-After", "61").header("X-Request-ID", "req_header"));
+        RateLimitException ex = assertThrows(RateLimitException.class, () -> client(2).smartBrowse().usage());
+        assertEquals("req_header", ex.getRequestId());
+        assertEquals(1, server.requestCount());
+    }
+
+    @Test
+    void oversizedServerDelayDoesNotFallBackToJitter() {
+        server.enqueue(new MockServer.Canned(429, "{\"error\":{\"code\":\"rate_limited\"}}")
+                .header("Retry-After", "18446744073709551616"));
+        assertThrows(RateLimitException.class, () -> client(2).smartBrowse().usage());
+        assertEquals(1, server.requestCount());
+    }
+
+    @Test
+    void noJitterRetryOncePollBudgetExpires() {
+        server.enqueueJson(503, "{\"error\":{\"code\":\"service_unavailable\"}}");
+        WaitOptions opts = WaitOptions.builder().timeout(Duration.ofNanos(1)).build();
+        assertThrows(ServerException.class, () -> client(2).smartBrowse().waitForRun("r", opts));
+        assertEquals(1, server.requestCount());
+    }
+
+    @Test
+    void serverDelayBeyondPollDeadlineStopsRead() {
+        server.enqueue(new MockServer.Canned(429, "{\"error\":{\"code\":\"rate_limited\"}}")
+                .header("Retry-After", "2"));
+        WaitOptions opts = WaitOptions.builder().timeout(Duration.ofSeconds(1)).build();
+        assertThrows(RateLimitException.class, () -> client(2).smartBrowse().waitForRun("r", opts));
+        assertEquals(1, server.requestCount());
+    }
+
+    @Test
+    void stringErrorKeepsBodyRequestId() {
+        server.enqueue(new MockServer.Canned(401, "{\"error\":\"unauthorized\",\"request_id\":\"req_body\"}")
+                .header("X-Request-ID", "req_header"));
+        AuthenticationException ex = assertThrows(AuthenticationException.class, () -> client(2).smartBrowse().usage());
+        assertEquals("req_body", ex.getRequestId());
+        assertEquals(1, server.requestCount());
     }
 
     @Test
@@ -82,7 +143,7 @@ class RetryTest {
         }
 
         ServerException ex = assertThrows(ServerException.class,
-                () -> client(2).scrape(ScrapeRequest.builder("https://example.com").build()));
+                () -> client(2).smartBrowse().usage());
         assertEquals(500, ex.getStatusCode());
         assertEquals(3, server.requestCount(), "3 attempts total");
     }
