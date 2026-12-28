@@ -172,10 +172,9 @@ impl Inner {
 
                     if transport::is_retryable_status(status)
                         && attempt < max_retries
-                        && transport::can_wait(retry_after, deadline)
+                        && wait_before_retry(attempt + 1, retry_after, deadline).await
                     {
                         attempt += 1;
-                        tokio::time::sleep(transport::backoff_delay(attempt, retry_after)).await;
                         continue;
                     }
                     return transport::process_response::<T>(
@@ -189,9 +188,11 @@ impl Inner {
                     if e.is_timeout() {
                         return Err(Error::Timeout(self.timeout));
                     }
-                    if transport::is_retryable_send_error(&e) && attempt < max_retries {
+                    if transport::is_retryable_send_error(&e)
+                        && attempt < max_retries
+                        && wait_before_retry(attempt + 1, None, deadline).await
+                    {
                         attempt += 1;
-                        tokio::time::sleep(transport::backoff_delay(attempt, None)).await;
                         continue;
                     }
                     return Err(Error::Transport(e));
@@ -199,6 +200,19 @@ impl Inner {
             }
         }
     }
+}
+
+async fn wait_before_retry(
+    attempt: u32,
+    retry_after: Option<Duration>,
+    deadline: Option<Instant>,
+) -> bool {
+    let delay = transport::backoff_delay(attempt, retry_after);
+    if !transport::can_wait(delay, deadline) {
+        return false;
+    }
+    tokio::time::sleep(delay).await;
+    transport::can_wait(Duration::ZERO, deadline)
 }
 
 /// The SmartBrowse method namespace, obtained via [`Client::smartbrowse`].
@@ -275,6 +289,9 @@ impl SmartBrowse<'_> {
             }
             let remaining = opts.timeout.saturating_sub(start.elapsed());
             tokio::time::sleep(interval.min(remaining)).await;
+            if start.elapsed() >= opts.timeout {
+                return Err(Error::WaitTimeout { last: resp.data });
+            }
             interval = interval.mul_f64(1.5).min(MAX_POLL_INTERVAL);
         }
     }

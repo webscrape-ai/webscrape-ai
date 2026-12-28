@@ -143,3 +143,16 @@ fn server_delay_beyond_poll_deadline_stops_read() {
     assert!(err.is_rate_limited());
     assert_eq!(server.request_count(), 1);
 }
+
+#[test]
+fn no_jitter_retry_once_poll_budget_expires() {
+    let server = MockServer::start();
+    server.enqueue_json(503, r#"{"error":{"code":"service_unavailable"}}"#);
+    let opts = WaitOptions::default().timeout(Duration::from_nanos(1));
+    let err = client(&server, 2)
+        .smartbrowse()
+        .wait_for_run("r", opts)
+        .unwrap_err();
+    assert_eq!(err.as_api().unwrap().status(), 503);
+    assert_eq!(server.request_count(), 1);
+}

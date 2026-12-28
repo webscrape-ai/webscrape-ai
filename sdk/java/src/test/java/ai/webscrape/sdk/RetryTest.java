@@ -91,6 +91,22 @@ class RetryTest {
     }
 
     @Test
+    void oversizedServerDelayDoesNotFallBackToJitter() {
+        server.enqueue(new MockServer.Canned(429, "{\"error\":{\"code\":\"rate_limited\"}}")
+                .header("Retry-After", "18446744073709551616"));
+        assertThrows(RateLimitException.class, () -> client(2).smartBrowse().usage());
+        assertEquals(1, server.requestCount());
+    }
+
+    @Test
+    void noJitterRetryOncePollBudgetExpires() {
+        server.enqueueJson(503, "{\"error\":{\"code\":\"service_unavailable\"}}");
+        WaitOptions opts = WaitOptions.builder().timeout(Duration.ofNanos(1)).build();
+        assertThrows(ServerException.class, () -> client(2).smartBrowse().waitForRun("r", opts));
+        assertEquals(1, server.requestCount());
+    }
+
+    @Test
     void serverDelayBeyondPollDeadlineStopsRead() {
         server.enqueue(new MockServer.Canned(429, "{\"error\":{\"code\":\"rate_limited\"}}")
                 .header("Retry-After", "2"));

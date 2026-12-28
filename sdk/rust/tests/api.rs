@@ -644,3 +644,31 @@ async fn server_delay_beyond_poll_deadline_stops_read() {
     assert!(err.is_rate_limited());
     assert_eq!(server.request_count(), 1);
 }
+
+#[tokio::test]
+async fn no_jitter_retry_once_poll_budget_expires() {
+    let server = MockServer::start();
+    server.enqueue_json(503, r#"{"error":{"code":"service_unavailable"}}"#);
+    let opts = WaitOptions::default().timeout(Duration::from_nanos(1));
+    let err = client(&server, 2)
+        .smartbrowse()
+        .wait_for_run("r", opts)
+        .await
+        .unwrap_err();
+    assert_eq!(err.as_api().unwrap().status(), 503);
+    assert_eq!(server.request_count(), 1);
+}
+
+#[tokio::test]
+async fn no_poll_after_sleeping_to_deadline() {
+    let server = MockServer::start();
+    server.enqueue_json(200, running_run("k7"));
+    let opts = WaitOptions::default().timeout(Duration::from_millis(25));
+    let err = client(&server, 2)
+        .smartbrowse()
+        .wait_for_run("k7", opts)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::WaitTimeout { .. }));
+    assert_eq!(server.request_count(), 1);
+}

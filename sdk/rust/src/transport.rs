@@ -39,13 +39,16 @@ pub(crate) fn header_str(headers: &HeaderMap, name: &str) -> Option<String> {
 
 /// Parse a `Retry-After` header (seconds form only; HTTP-date form ignored).
 pub(crate) fn parse_retry_after(value: Option<&str>) -> Option<Duration> {
-    let secs: u64 = value?.trim().parse().ok()?;
-    Some(Duration::from_secs(secs))
+    let raw = value?.trim();
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // An overflowing delta exceeds the maximum wait. Never fall back to jitter.
+    Some(Duration::from_secs(raw.parse().unwrap_or(u64::MAX)))
 }
 
 /// Return the original error if the requested wait exceeds our retry budget.
-pub(crate) fn can_wait(delay: Option<Duration>, deadline: Option<std::time::Instant>) -> bool {
-    let wait = delay.unwrap_or_default();
+pub(crate) fn can_wait(wait: Duration, deadline: Option<std::time::Instant>) -> bool {
     wait <= Duration::from_secs(300)
         && deadline.map_or(true, |end| {
             wait < end.saturating_duration_since(std::time::Instant::now())
@@ -200,6 +203,8 @@ mod tests {
     fn long_delay_is_preserved_but_never_scheduled() {
         let delay = parse_retry_after(Some("600"));
         assert_eq!(delay, Some(Duration::from_secs(600)));
-        assert!(!can_wait(delay, None));
+        assert!(!can_wait(delay.unwrap(), None));
+        let oversized = parse_retry_after(Some("18446744073709551616")).unwrap();
+        assert!(!can_wait(oversized, None));
     }
 }
